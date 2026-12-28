@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 from typing import Any
-import httpx
 from sqlmodel import Session
 from ..config import SSH_KEY_PATH
 from ..db import engine
@@ -81,9 +80,7 @@ class ProxmoxPoller:
     async def poll_once(self) -> dict[str, Any]:
         with Session(engine) as session:
             pve_row = session.get(IntegrationSetting, "proxmox")
-            light_row = session.get(IntegrationSetting, "tower_light")
         cfg = json.loads(pve_row.value_json) if pve_row else {}
-        light_cfg = json.loads(light_row.value_json) if light_row else {}
 
         if not cfg.get("enabled", True):
             return self.latest
@@ -175,15 +172,6 @@ class ProxmoxPoller:
             f"CPU {data.get('cpu_pct', 0)}% • RAM {data.get('ram_pct', 0)}% • Root {data.get('root_pct', 0)}%",
             "#22c55e" if state == "OK" else ("#ef4444" if state == "CRIT" else "#f59e0b"),
         )
-
-        # Update Tower Light
-        if light_cfg.get("enabled", True) and light_cfg.get("url"):
-            btn = {"OK": "Health%20OK", "WARN": "Health%20Warn", "CRIT": "Health%20Crit"}[state]
-            try:
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    await client.post(f"{light_cfg['url'].rstrip('/')}/button/{btn}/press")
-            except Exception:
-                pass
 
         # Edge-triggered alerts & auto-closing cleared popups
         for cat, msgs in cats.items():
