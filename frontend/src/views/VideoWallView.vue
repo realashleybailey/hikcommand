@@ -2,13 +2,13 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Trash2, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useToastStore } from '../stores/toast'
 
+const toast = useToastStore()
 const state = ref<any>({ online: false, windows: [], statuses: {}, audio_outputs: [], sources: [], scenes: [], video_outputs: [] })
 const selectedWinId = ref<string | null>(null)
 const selectedSubId = ref<number>(1)
 const selectedScene = ref<number>(1)
-const msg = ref('')
-const errMsg = ref('')
 
 const canvasRef = ref<HTMLElement | null>(null)
 const dragOverTarget = ref<string | null>(null)
@@ -106,8 +106,12 @@ function isProtectedWindow(w: any): boolean {
 }
 
 async function load() {
-  errMsg.value = ''
-  state.value = await api('/api/decoder/state')
+  try {
+    state.value = await api('/api/decoder/state')
+  } catch (e: any) {
+    toast.error(e.message)
+    return
+  }
   const mapped = (state.value.video_outputs || []).filter((o: any) => o.mapped)
   const maxCol = mapped.reduce((acc: number, o: any) => Math.max(acc, Math.ceil(((o.x || 0) + (o.width || 1920)) / 1920)), 2)
   const maxRow = mapped.reduce((acc: number, o: any) => Math.max(acc, Math.ceil(((o.y || 0) + (o.height || 1920)) / 1920)), 1)
@@ -186,7 +190,6 @@ async function quickChangeGrid(w: any, newMode: number) {
 
 async function applyWindowEdit() {
   if (!editForm.value) return
-  errMsg.value = ''
   try {
     const mode = Number(editForm.value.window_mode)
     await api(`/api/decoder/windows/${editForm.value.id}`, {
@@ -200,10 +203,10 @@ async function applyWindowEdit() {
         sub_windows: editForm.value.sub_windows.slice(0, mode),
       }),
     })
-    msg.value = `Updated window ${editForm.value.id}`
+    toast.success(`Updated window ${editForm.value.id}`)
     await load()
   } catch (e: any) {
-    errMsg.value = e.message
+    toast.error(e.message)
   }
 }
 
@@ -226,7 +229,6 @@ async function onDropOnCell(e: DragEvent, w: any, idx: number) {
   e.preventDefault()
   e.stopPropagation()
   dragOverTarget.value = null
-  errMsg.value = ''
   const rawSrc = e.dataTransfer?.getData('application/hik-source')
   const rawSub = e.dataTransfer?.getData('application/hik-sub')
 
@@ -237,14 +239,14 @@ async function onDropOnCell(e: DragEvent, w: any, idx: number) {
     const src = JSON.parse(rawSrc)
     setSubSource(idx - 1, `${src.signalMode}:${src.id}`)
     await applyWindowEdit()
-    msg.value = `Assigned ${src.name} to Win ${w.id} #${idx}`
+    toast.success(`Assigned ${src.name} to Win ${w.id} #${idx}`)
   } else if (rawSub) {
     const { sw } = JSON.parse(rawSub)
     const val = sw.signalMode === 'video input' ? `video input:${sw.videoInputChannelID}` : `stream id:${sw.streamingChannelID}`
     if (val) {
       setSubSource(idx - 1, val)
       await applyWindowEdit()
-      msg.value = `Copied feed to Win ${w.id} #${idx}`
+      toast.success(`Copied feed to Win ${w.id} #${idx}`)
     }
   }
 }
@@ -274,21 +276,20 @@ async function onDropOnCanvas(e: DragEvent) {
         window_mode: 1,
       }),
     })
-    msg.value = `Opened ${src.name} in new window ${res.id}`
+    toast.success(`Opened ${src.name} in window ${res.id}`)
     await load()
   } catch (err: any) {
-    errMsg.value = err.message
+    toast.error(err.message)
   }
 }
 
 async function saveOutputsMapping() {
-  errMsg.value = ''
   try {
     await api('/api/decoder/outputs', { method: 'PUT', body: JSON.stringify(state.value.video_outputs) })
-    msg.value = 'Saved physical output mapping to VideoWall1'
+    toast.success('Saved physical output mapping to VideoWall1')
     await load()
   } catch (err: any) {
-    errMsg.value = err.message
+    toast.error(err.message)
   }
 }
 
@@ -512,13 +513,12 @@ async function createGridInRegion(mode: number) {
 }
 
 async function addWindow() {
-  errMsg.value = ''
   try {
     const res = await api<{ id: string }>('/api/decoder/windows', { method: 'POST', body: JSON.stringify(newForm.value) })
-    msg.value = `Opened window ${res.id}`
+    toast.success(`Opened window ${res.id}`)
     await load()
   } catch (e: any) {
-    errMsg.value = e.message
+    toast.error(e.message)
   }
 }
 
@@ -529,18 +529,17 @@ async function quickOpenSource(src: any, x: number) {
 }
 
 async function removeWindow(id: string) {
-  errMsg.value = ''
   try {
     await api(`/api/decoder/windows/${id}`, { method: 'DELETE' })
     if (selectedWinId.value === id) selectedWinId.value = null
+    toast.success(`Closed window ${id}`)
     await load()
   } catch (e: any) {
-    errMsg.value = e.message
+    toast.error(e.message)
   }
 }
 
 async function onSelectAudioTarget(out: any, targetKey: string) {
-  errMsg.value = ''
   try {
     if (!targetKey) {
       await api(`/api/decoder/audio/${out.id}`, {
@@ -552,7 +551,7 @@ async function onSelectAudioTarget(out: any, targetKey: string) {
           sub_win_id: Number(out.subWinID || 1),
         }),
       })
-      msg.value = `Muted ${out.channelName}`
+      toast.success(`Muted ${out.channelName}`)
     } else {
       const [winId, subStr] = targetKey.split(':')
       await api(`/api/decoder/audio/${out.id}`, {
@@ -564,16 +563,15 @@ async function onSelectAudioTarget(out: any, targetKey: string) {
           sub_win_id: Number(subStr),
         }),
       })
-      msg.value = `Routed Win ${winId} #${subStr} audio to ${out.channelName}`
+      toast.success(`Routed Win ${winId} #${subStr} audio to ${out.channelName}`)
     }
     await load()
   } catch (e: any) {
-    errMsg.value = `${out.channelName}: ${e.message} (make sure this HDMI output is mapped On Wall below)`
+    toast.error(`${out.channelName}: ${e.message}`)
   }
 }
 
 async function bindAudioToSelected(out: any, enable: boolean) {
-  errMsg.value = ''
   try {
     const wid = selectedWinId.value || out.windowID || '0'
     const sub = selectedSubId.value || Number(out.subWinID || 1)
@@ -586,22 +584,30 @@ async function bindAudioToSelected(out: any, enable: boolean) {
         sub_win_id: enable ? sub : Number(out.subWinID || sub),
       }),
     })
-    msg.value = enable ? `Bound ${out.channelName} to Win ${wid} Sub #${sub}` : `Muted ${out.channelName}`
+    toast.success(enable ? `Bound ${out.channelName} to Win ${wid} Sub #${sub}` : `Muted ${out.channelName}`)
     await load()
   } catch (e: any) {
-    errMsg.value = e.message
+    toast.error(e.message)
   }
 }
 
 async function saveScene() {
-  await api(`/api/decoder/scenes/${selectedScene.value}/save`, { method: 'POST' })
-  msg.value = `Saved scene ${selectedScene.value}`
+  try {
+    await api(`/api/decoder/scenes/${selectedScene.value}/save`, { method: 'POST' })
+    toast.success(`Saved scene ${selectedScene.value}`)
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 async function loadScene() {
-  await api(`/api/decoder/scenes/${selectedScene.value}/load`, { method: 'POST' })
-  msg.value = `Loaded scene ${selectedScene.value}`
-  await load()
+  try {
+    await api(`/api/decoder/scenes/${selectedScene.value}/load`, { method: 'POST' })
+    toast.success(`Loaded scene ${selectedScene.value}`)
+    await load()
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 onMounted(() => {
@@ -645,10 +651,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="msg" class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">{{ msg }}</div>
-    <div v-if="errMsg" class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{{ errMsg }}</div>
-
-    <!-- Interactive Drag-and-Drop Visual Canvas (3840 x 1920) -->
+    <!-- Interactive Drag-and-Drop Visual Canvas -->
     <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
       <div class="text-xs text-slate-400 mb-2 flex justify-between">
         <span>HDMI 1 (x: 0–1920)</span>

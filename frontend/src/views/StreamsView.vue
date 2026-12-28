@@ -2,6 +2,9 @@
 import { onMounted, ref } from 'vue'
 import { Pencil, Plus, RotateCw, Trash2, X } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useToastStore } from '../stores/toast'
+
+const toast = useToastStore()
 
 const streams = ref<any[]>([])
 const showForm = ref(false)
@@ -49,28 +52,37 @@ function openEdit(s: any) {
 }
 
 async function saveStream() {
-  if (editingId.value !== null) {
-    await api(`/api/streams/${editingId.value}`, { method: 'PUT', body: JSON.stringify(draft.value) })
-  } else {
-    await api('/api/streams', { method: 'POST', body: JSON.stringify(draft.value) })
+  try {
+    if (editingId.value !== null) {
+      await api(`/api/streams/${editingId.value}`, { method: 'PUT', body: JSON.stringify(draft.value) })
+      toast.success(`Updated stream ${draft.value.slug}`)
+    } else {
+      await api('/api/streams', { method: 'POST', body: JSON.stringify(draft.value) })
+      toast.success(`Created stream ${draft.value.slug}`)
+    }
+    showForm.value = false
+    editingId.value = null
+    await load()
+  } catch (e: any) {
+    toast.error(e.message)
   }
-  showForm.value = false
-  editingId.value = null
-  await load()
 }
 
 async function toggleEnabled(s: any) {
   await api(`/api/streams/${s.id}`, { method: 'PUT', body: JSON.stringify({ ...s, enabled: !s.enabled }) })
+  toast.info(`${s.name} ${!s.enabled ? 'enabled' : 'disabled'}`)
   await load()
 }
 
 async function restart(id: number) {
   await api(`/api/streams/${id}/restart`, { method: 'POST' })
+  toast.success('Stream restarted')
   await load()
 }
 
 async function remove(id: number) {
   await api(`/api/streams/${id}`, { method: 'DELETE' })
+  toast.success('Stream deleted')
   await load()
 }
 

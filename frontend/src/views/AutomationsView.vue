@@ -2,6 +2,9 @@
 import { onMounted, ref } from 'vue'
 import { Pencil, Play, Plus, Trash2, X } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useToastStore } from '../stores/toast'
+
+const toast = useToastStore()
 
 const rules = ref<any[]>([])
 const showForm = ref(false)
@@ -57,23 +60,31 @@ function formatJson(raw: string): string {
 }
 
 async function saveRule() {
-  if (editingId.value !== null) {
-    await api(`/api/rules/${editingId.value}`, { method: 'PUT', body: JSON.stringify(draft.value) })
-  } else {
-    await api('/api/rules', { method: 'POST', body: JSON.stringify(draft.value) })
+  try {
+    if (editingId.value !== null) {
+      await api(`/api/rules/${editingId.value}`, { method: 'PUT', body: JSON.stringify(draft.value) })
+      toast.success(`Updated rule "${draft.value.name}"`)
+    } else {
+      await api('/api/rules', { method: 'POST', body: JSON.stringify(draft.value) })
+      toast.success(`Created rule "${draft.value.name}"`)
+    }
+    showForm.value = false
+    editingId.value = null
+    await load()
+  } catch (e: any) {
+    toast.error(e.message)
   }
-  showForm.value = false
-  editingId.value = null
-  await load()
 }
 
 async function toggleRule(r: any) {
   await api(`/api/rules/${r.id}`, { method: 'PUT', body: JSON.stringify({ ...r, enabled: !r.enabled }) })
+  toast.info(`Rule ${!r.enabled ? 'enabled' : 'disabled'}`)
   await load()
 }
 
 async function deleteRule(id: number) {
   await api(`/api/rules/${id}`, { method: 'DELETE' })
+  toast.success('Rule deleted')
   await load()
 }
 
@@ -87,6 +98,7 @@ async function testRule(r: any) {
       payload: { ...conds, qcode: conds.qcodes?.[0], cid_message: 'Test zone alert', zone_name: 'Hallway' },
     }),
   })
+  toast.info(`Fired test for "${r.name}"`)
 }
 
 onMounted(load)

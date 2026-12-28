@@ -11,10 +11,13 @@ import {
   ShieldCheck,
   LogOut,
   ExternalLink,
+  X,
 } from 'lucide-vue-next'
 import { useAuthStore } from './stores/auth'
+import { useToastStore } from './stores/toast'
 
 const auth = useAuthStore()
+const toast = useToastStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -93,5 +96,26 @@ async function handleLogout() {
     <main class="flex-1 min-w-0 overflow-y-auto p-6 lg:p-8">
       <router-view />
     </main>
+
+    <!-- Global Toast Stack -->
+    <div class="fixed bottom-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+      <div
+        v-for="t in toast.items"
+        :key="t.id"
+        class="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs shadow-xl backdrop-blur"
+        :class="
+          t.kind === 'error'
+            ? 'border-rose-500/40 bg-rose-950/90 text-rose-200'
+            : t.kind === 'success'
+            ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-200'
+            : 'border-indigo-500/40 bg-slate-900/95 text-slate-200'
+        "
+      >
+        <span class="font-medium">{{ t.message }}</span>
+        <button @click="toast.remove(t.id)" class="text-current/70 hover:text-current shrink-0">
+          <X class="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
   </div>
 </template>

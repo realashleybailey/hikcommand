@@ -2,6 +2,9 @@
 import { onMounted, ref } from 'vue'
 import { Volume2 } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useToastStore } from '../stores/toast'
+
+const toast = useToastStore()
 
 const text = ref('')
 const chime = ref(true)
@@ -13,9 +16,14 @@ async function load() {
 
 async function speak() {
   if (!text.value.trim()) return
-  await api('/api/announce', { method: 'POST', body: JSON.stringify({ text: text.value, chime: chime.value }) })
-  text.value = ''
-  await load()
+  try {
+    await api('/api/announce', { method: 'POST', body: JSON.stringify({ text: text.value, chime: chime.value }) })
+    toast.success('Announcement queued')
+    text.value = ''
+    await load()
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 onMounted(load)

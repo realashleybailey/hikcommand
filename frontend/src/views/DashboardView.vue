@@ -2,6 +2,9 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Bell, Cpu, Radio, ShieldAlert, Volume2 } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useToastStore } from '../stores/toast'
+
+const toast = useToastStore()
 
 const overview = ref<any>(null)
 const events = ref<any[]>([])
@@ -17,6 +20,7 @@ async function testDoorbell() {
     method: 'POST',
     body: JSON.stringify({ event_type: 'doorbell.ring', summary: 'Simulated doorbell ring', payload: {} }),
   })
+  toast.info('Doorbell ring simulated')
 }
 
 async function testAnnounce() {
@@ -24,6 +28,7 @@ async function testAnnounce() {
     method: 'POST',
     body: JSON.stringify({ text: 'HikCommand system test announcement.', chime: true }),
   })
+  toast.success('Test voice announcement queued')
 }
 
 onMounted(() => {

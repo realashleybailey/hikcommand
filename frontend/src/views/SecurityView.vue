@@ -3,6 +3,9 @@ import { onMounted, ref } from 'vue'
 import { startRegistration } from '@simplewebauthn/browser'
 import { Copy, Fingerprint, Key, Shield, Trash2 } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useToastStore } from '../stores/toast'
+
+const toast = useToastStore()
 
 const passkeys = ref<any[]>([])
 const apiKeys = ref<any[]>([])
@@ -12,7 +15,6 @@ const newPasskeyName = ref('MacBook Touch ID')
 const newKeyName = ref('')
 const revealedKey = ref('')
 const pwForm = ref({ current_password: '', new_password: '' })
-const statusMsg = ref('')
 
 async function load() {
   passkeys.value = await api('/api/auth/passkeys')
@@ -21,14 +23,18 @@ async function load() {
 }
 
 async function registerPasskey() {
-  const opts = await api<any>('/api/auth/passkey/register/options', { method: 'POST' })
-  const cred = await startRegistration({ optionsJSON: opts })
-  await api('/api/auth/passkey/register/verify', {
-    method: 'POST',
-    body: JSON.stringify({ name: newPasskeyName.value, credential: cred }),
-  })
-  statusMsg.value = 'Passkey registered'
-  await load()
+  try {
+    const opts = await api<any>('/api/auth/passkey/register/options', { method: 'POST' })
+    const cred = await startRegistration({ optionsJSON: opts })
+    await api('/api/auth/passkey/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ name: newPasskeyName.value, credential: cred }),
+    })
+    toast.success('Passkey registered')
+    await load()
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 async function deletePasskey(id: number) {
@@ -50,18 +56,27 @@ async function revokeApiKey(id: number) {
 }
 
 async function saveOidc() {
-  await api('/api/auth/oidc/config', { method: 'PUT', body: JSON.stringify(oidc.value) })
-  statusMsg.value = 'OIDC settings saved'
+  try {
+    await api('/api/auth/oidc/config', { method: 'PUT', body: JSON.stringify(oidc.value) })
+    toast.success('OIDC settings saved')
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 async function changePassword() {
-  await api('/api/auth/password', { method: 'POST', body: JSON.stringify(pwForm.value) })
-  pwForm.value = { current_password: '', new_password: '' }
-  statusMsg.value = 'Password updated'
+  try {
+    await api('/api/auth/password', { method: 'POST', body: JSON.stringify(pwForm.value) })
+    pwForm.value = { current_password: '', new_password: '' }
+    toast.success('Password updated')
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 function copyKey() {
   navigator.clipboard.writeText(revealedKey.value)
+  toast.info('API key copied to clipboard')
 }
 
 onMounted(load)
@@ -72,10 +87,6 @@ onMounted(load)
     <div>
       <h1 class="text-2xl font-semibold text-white">Security &amp; API Keys</h1>
       <p class="text-sm text-slate-400">Password, WebAuthn Passkeys, OIDC Single Sign-On &amp; API keys</p>
-    </div>
-
-    <div v-if="statusMsg" class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-      {{ statusMsg }}
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">

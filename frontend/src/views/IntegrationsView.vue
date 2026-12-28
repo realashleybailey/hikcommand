@@ -2,10 +2,11 @@
 import { onMounted, ref } from 'vue'
 import { Save } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useToastStore } from '../stores/toast'
 
+const toast = useToastStore()
 const integrations = ref<Record<string, any>>({})
 const zones = ref<any[]>([])
-const savedMsg = ref('')
 
 async function load() {
   integrations.value = await api('/api/integrations')
@@ -13,13 +14,21 @@ async function load() {
 }
 
 async function saveSection(key: string) {
-  await api(`/api/integrations/${key}`, { method: 'PUT', body: JSON.stringify(integrations.value[key]) })
-  savedMsg.value = `Saved ${key} configuration`
+  try {
+    await api(`/api/integrations/${key}`, { method: 'PUT', body: JSON.stringify(integrations.value[key]) })
+    toast.success(`Saved ${key} configuration`)
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 async function saveZone(z: any) {
-  await api(`/api/zones/${z.zone_number}`, { method: 'PUT', body: JSON.stringify(z) })
-  savedMsg.value = `Saved zone ${z.zone_number}`
+  try {
+    await api(`/api/zones/${z.zone_number}`, { method: 'PUT', body: JSON.stringify(z) })
+    toast.success(`Saved zone ${z.zone_number}`)
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 onMounted(load)
@@ -30,10 +39,6 @@ onMounted(load)
     <div>
       <h1 class="text-2xl font-semibold text-white">Integrations &amp; Receivers</h1>
       <p class="text-sm text-slate-400">Decoder, Hikvision Doorbell SDK, AX PRO ADM-CID, Proxmox SSH &amp; Tower Light</p>
-    </div>
-
-    <div v-if="savedMsg" class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-      {{ savedMsg }}
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
