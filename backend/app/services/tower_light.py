@@ -14,6 +14,7 @@ class TowerLightMonitor:
         self._task: asyncio.Task | None = None
         self._running = False
         self.state: dict[str, Any] = {
+            "enabled": True,
             "online": False,
             "url": "http://192.168.0.4",
             "red": False,
@@ -22,11 +23,15 @@ class TowerLightMonitor:
             "buzzer": False,
         }
 
-    def get_url(self) -> str:
+    def get_cfg(self) -> tuple[bool, str]:
         with Session(engine) as session:
             row = session.get(IntegrationSetting, "tower_light")
             cfg = json.loads(row.value_json) if row else {}
-        return (cfg.get("url") or "http://192.168.0.4").rstrip("/")
+        return bool(cfg.get("enabled", True)), (cfg.get("url") or "http://192.168.0.4").rstrip("/")
+
+    def get_url(self) -> str:
+        _, url = self.get_cfg()
+        return url
 
     async def start(self) -> None:
         self._running = True
@@ -45,8 +50,17 @@ class TowerLightMonitor:
 
     async def _loop(self) -> None:
         while self._running:
-            base = self.get_url()
-            self.state["url"] = base
+            enabled, base = self.get_cfg()
+            if self.state["enabled"] != enabled or self.state["url"] != base:
+                self.state["enabled"] = enabled
+                self.state["url"] = base
+                await self._push_state()
+            if not enabled:
+                if self.state["online"]:
+                    self.state["online"] = False
+                    await self._push_state()
+                await asyncio.sleep(3.0)
+                continue
             try:
                 timeout = httpx.Timeout(connect=3.0, read=None, write=5.0, pool=5.0)
                 async with httpx.AsyncClient(timeout=timeout) as client:

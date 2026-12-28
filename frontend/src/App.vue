@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity,
@@ -16,6 +16,8 @@ import {
   Workflow,
   X,
 } from 'lucide-vue-next'
+import TowerLightModal from './components/TowerLightModal.vue'
+import { api } from './lib/api'
 import { useAuthStore } from './stores/auth'
 import { useToastStore } from './stores/toast'
 
@@ -25,6 +27,50 @@ const route = useRoute()
 const router = useRouter()
 
 const isLogin = computed(() => route.path === '/login')
+const showTowerModal = ref(false)
+const towerState = ref({ enabled: false, online: false, red: false, amber: false, green: false, buzzer: false })
+let towerWs: WebSocket | null = null
+
+async function initTowerMonitor() {
+  if (!auth.user || towerWs) return
+  try {
+    towerState.value = await api('/api/tower-light/state')
+  } catch {
+    // ignore
+  }
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  towerWs = new WebSocket(`${proto}//${location.host}/api/ws/events`)
+  towerWs.onmessage = (msg) => {
+    try {
+      const ev = JSON.parse(msg.data)
+      if (ev.event_type === 'tower_light.state' && ev.payload) {
+        towerState.value = ev.payload
+      }
+    } catch {
+      // ignore
+    }
+  }
+  towerWs.onclose = () => {
+    towerWs = null
+  }
+}
+
+watch(
+  () => auth.user,
+  (u) => {
+    if (u) initTowerMonitor()
+    else {
+      towerWs?.close()
+      towerWs = null
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  towerWs?.close()
+  towerWs = null
+})
 
 const nav = [
   { to: '/', label: 'Overview', icon: Activity },
@@ -121,8 +167,28 @@ async function handleLogout() {
       </router-view>
     </main>
 
+    <!-- Floating Bottom-Corner Mini Tower Light (shown when enabled) -->
+    <Transition name="modal">
+      <button
+        v-if="towerState.enabled"
+        @click="showTowerModal = true"
+        class="fixed bottom-5 right-5 z-40 group flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/85 hover:bg-slate-900 hover:border-white/25 backdrop-blur-xl p-2.5 shadow-2xl shadow-black/60 transition-all hover:scale-105 active:scale-95"
+        title="Rack Tower Light — click to test or control"
+      >
+        <div class="w-7 h-1.5 rounded-t-md bg-slate-600 border border-white/15" />
+        <div class="w-7 h-4 border-x border-b border-white/15 transition-all" :class="towerState.red ? 'bg-rose-500 shadow-[0_0_14px_rgba(244,63,94,0.85)]' : 'bg-rose-950/80'" />
+        <div class="w-7 h-4 border-x border-b border-white/15 transition-all" :class="towerState.amber ? 'bg-amber-400 shadow-[0_0_14px_rgba(251,191,36,0.85)]' : 'bg-amber-950/80'" />
+        <div class="w-7 h-4 border-x border-b border-white/15 transition-all" :class="towerState.green ? 'bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.85)]' : 'bg-emerald-950/80'" />
+        <div class="w-8 h-2.5 rounded-b-md border border-white/15 flex items-center justify-center transition-all" :class="towerState.buzzer ? 'bg-sky-500 shadow-[0_0_12px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-slate-800'">
+          <span class="h-1 w-1 rounded-full" :class="towerState.online ? 'bg-emerald-400' : 'bg-rose-500'" />
+        </div>
+      </button>
+    </Transition>
+
+    <TowerLightModal :open="showTowerModal" @close="showTowerModal = false" />
+
     <!-- Modern Glassmorphic Toast Stack -->
-    <div class="fixed bottom-5 right-5 z-[9999] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none">
+    <div class="fixed top-5 right-5 z-[9999] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none">
       <TransitionGroup name="toast">
         <div
           v-for="t in toast.items"

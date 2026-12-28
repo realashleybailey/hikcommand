@@ -107,7 +107,7 @@ def seed_defaults() -> None:
                 "crit_cpu_pct": 95,
             },
             "tower_light": {
-                "enabled": False,
+                "enabled": True,
                 "url": "http://192.168.0.4",
             },
             "announcer": {
