@@ -287,6 +287,9 @@ async def get_announce_outputs(user: User = Depends(get_current_user)):
 @router.put("/announce/outputs/{channel_id}")
 async def set_announce_output(channel_id: str, body: dict[str, bool], user: User = Depends(get_current_user)):
     enable = bool(body.get("enabled", False))
+    sub_map = {"16777265": 1, "16777266": 2, "16777267": 3, "16777268": 4}
+    target_sub = sub_map.get(channel_id, 1)
+
     windows, audio = await asyncio.gather(decoder_client.get_windows(), decoder_client.get_audio_outputs())
     announce_win = next(
         (w for w in windows if any(str(sw.get("streamingChannelID")) == "39" for sw in w.get("sub_windows", []))),
@@ -298,14 +301,30 @@ async def set_announce_output(channel_id: str, body: dict[str, bool], user: User
             mapped_hdmi = next((o for o in video_outs if o.get("mapped") and o.get("portType") == "HDMI"), None)
             x = mapped_hdmi["x"] if mapped_hdmi else 0
             y = mapped_hdmi["y"] if mapped_hdmi else 0
-            win_id = await decoder_client.create_window(x, y, 288, 288, streaming_channel_id=39)
+            win_id = await decoder_client.create_window(x, y, 288, 288, streaming_channel_id=39, window_mode=4)
+            await decoder_client.update_window(
+                win_id, x, y, 288, 288, 4,
+                [{"id": i, "signalMode": "stream id", "streamingChannelID": "39"} for i in range(1, 5)],
+            )
         else:
             win_id = str(announce_win["id"])
-        await decoder_client.set_audio_output(channel_id, True, 1, win_id, 1)
+            if int(announce_win.get("window_mode", 1)) != 4:
+                # Re-bind any currently active Announce audio outputs after upgrading to 2x2
+                active_ann = [a for a in audio if a.get("enabled") and str(a.get("windowID")) == win_id]
+                for a in active_ann:
+                    await decoder_client.set_audio_output(a["id"], False, 1, win_id, int(a.get("subWinID", 1)))
+                await decoder_client.update_window(
+                    win_id, announce_win["x"], announce_win["y"], announce_win["width"], announce_win["height"], 4,
+                    [{"id": i, "signalMode": "stream id", "streamingChannelID": "39"} for i in range(1, 5)],
+                )
+                for a in active_ann:
+                    await decoder_client.set_audio_output(a["id"], True, 1, win_id, sub_map.get(a["id"], 1))
+        await decoder_client.set_audio_output(channel_id, True, 1, win_id, target_sub)
     else:
         cur = next((a for a in audio if a.get("id") == channel_id), None)
         win_id = str(cur.get("windowID", "0")) if cur else "0"
-        await decoder_client.set_audio_output(channel_id, False, 1, win_id, 1)
+        sub_id = int(cur.get("subWinID", target_sub)) if cur else target_sub
+        await decoder_client.set_audio_output(channel_id, False, 1, win_id, sub_id)
     return {"ok": True}
 
 
