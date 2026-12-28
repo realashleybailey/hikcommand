@@ -18,6 +18,8 @@ class DecoderClient:
         self._popup_windows: dict[str, str] = {}
         self._popup_timers: dict[str, asyncio.Task] = {}
         self._lock = asyncio.Lock()
+        self._sources_cache: list[dict[str, Any]] = []
+        self._sources_cached_at: float = 0.0
 
     def _get_cfg(self) -> dict[str, Any]:
         with Session(engine) as session:
@@ -31,7 +33,7 @@ class DecoderClient:
         base = cfg["url"].rstrip("/")
         auth = httpx.DigestAuth(cfg["username"], cfg["password"])
         headers = {"Content-Type": "application/xml"} if body is not None else {}
-        async with httpx.AsyncClient(auth=auth, timeout=6.0) as client:
+        async with httpx.AsyncClient(auth=auth, timeout=15.0) as client:
             resp = await client.request(method, f"{base}{path}", content=body, headers=headers)
             resp.raise_for_status()
             return resp.text
@@ -96,6 +98,9 @@ class DecoderClient:
         return outputs
 
     async def get_signal_sources(self) -> list[dict[str, Any]]:
+        import time
+        if self._sources_cache and (time.monotonic() - self._sources_cached_at) < 30.0:
+            return self._sources_cache
         sources: list[dict[str, Any]] = [
             {"id": "2049", "name": "DVI-DVI_1 (Local Input)", "group": "Physical Input", "signalMode": "video input", "url": ""},
             {"id": "2050", "name": "HDMI-HDMI_1 (Local Input)", "group": "Physical Input", "signalMode": "video input", "url": ""},
@@ -130,8 +135,11 @@ class DecoderClient:
                         "signalMode": "stream id",
                         "url": url,
                     })
+            self._sources_cache = sources
+            self._sources_cached_at = time.monotonic()
         except Exception:
-            pass
+            if self._sources_cache:
+                return self._sources_cache
         return sources
 
     async def get_window_statuses(self) -> dict[str, dict[int, dict[str, Any]]]:
@@ -142,7 +150,7 @@ class DecoderClient:
             xml_text = await self._request("GET", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/windows/status")
             root = ET.fromstring(xml_text)
             for w in root:
-                if _local_tag(w.tag) != "WindowStatus":
+                if _local_tag(w.tag) not in ("WallWindowStatus", "WindowStatus"):
                     continue
                 wid = ""
                 subs: dict[int, dict[str, Any]] = {}
