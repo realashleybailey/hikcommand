@@ -142,14 +142,29 @@ class DecoderClient:
 
     async def open_popup(self, key: str, streaming_channel_id: int, x: int = 0, y: int = 0, width: int = 1920, height: int = 1920, duration_sec: float = 30.0) -> str:
         async with self._lock:
+            windows = await self.get_windows()
             existing_id = self._popup_windows.get(key)
-            if existing_id:
-                windows = await self.get_windows()
-                if any(w.get("id") == existing_id for w in windows):
+            if existing_id and any(w.get("id") == existing_id for w in windows):
+                self._schedule_close_locked(key, duration_sec)
+                return existing_id
+
+            # Adopt an untracked matching popup window (e.g. left over from a service restart)
+            for w in windows:
+                if w.get("id") in ("16777217", "16777218", "16777219"):
+                    continue
+                sw_ch = [str(sw.get("streamingChannelID")) for sw in w.get("sub_windows", [])]
+                if (
+                    w.get("x") == x and w.get("y") == y
+                    and w.get("width") == width and w.get("height") == height
+                    and str(streaming_channel_id) in sw_ch
+                ):
+                    self._popup_windows[key] = w["id"]
                     self._schedule_close_locked(key, duration_sec)
-                    return existing_id
+                    return w["id"]
+
             win_id = await self.create_window(x, y, width, height, streaming_channel_id)
             self._popup_windows[key] = win_id
+            print(f"[Decoder] Opened popup key={key} win_id={win_id} duration={duration_sec}s", flush=True)
             self._schedule_close_locked(key, duration_sec)
             return win_id
 
@@ -172,8 +187,9 @@ class DecoderClient:
         if win_id:
             try:
                 await self.delete_window(win_id)
-            except Exception:
-                pass
+                print(f"[Decoder] Closed popup key={key} win_id={win_id}", flush=True)
+            except Exception as exc:
+                print(f"[Decoder] Failed closing popup key={key} win_id={win_id}: {exc}", flush=True)
 
 
 decoder_client = DecoderClient()
