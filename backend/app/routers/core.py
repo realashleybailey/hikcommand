@@ -1,11 +1,15 @@
 import asyncio
 import json
+import re
 import time
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from urllib.parse import urlparse
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from sqlmodel import Session, desc, select
 from ..auth import get_current_user
+from ..config import DATA_DIR, FFMPEG_BIN
 from ..db import get_session
 from ..models import EventLog, IntegrationSetting, Rule, StreamConfig, User, ZoneMapping
 from ..services.adm_cid import adm_cid_server
@@ -22,6 +26,10 @@ _decoder_state_cache: dict[str, Any] | None = None
 _decoder_state_cached_at: float = 0.0
 _decoder_state_lock = asyncio.Lock()
 DECODER_STATE_TTL = 5.0
+
+_preview_cache: dict[str, tuple[float, bytes, str]] = {}
+_preview_locks: dict[str, asyncio.Lock] = {}
+PREVIEW_TTL = 1.5
 
 
 def _invalidate_decoder_cache() -> None:
@@ -167,6 +175,70 @@ class AudioSetBody(BaseModel):
     wall_id: int = 1
     window_id: str = "0"
     sub_win_id: int = 1
+
+
+@router.get("/decoder/preview/{channel_id}")
+async def get_decoder_preview(channel_id: str, user: User = Depends(get_current_user)):
+    now = time.monotonic()
+    cached = _preview_cache.get(channel_id)
+    if cached and (now - cached[0]) < PREVIEW_TTL:
+        return Response(content=cached[1], media_type=cached[2], headers={"Cache-Control": "no-store"})
+
+    lock = _preview_locks.setdefault(channel_id, asyncio.Lock())
+    async with lock:
+        now = time.monotonic()
+        cached = _preview_cache.get(channel_id)
+        if cached and (now - cached[0]) < PREVIEW_TTL:
+            return Response(content=cached[1], media_type=cached[2], headers={"Cache-Control": "no-store"})
+
+        sources = await decoder_client.get_signal_sources()
+        src = next((s for s in sources if s.get("signalMode") == "stream id" and str(s.get("id")) == str(channel_id)), None)
+        url = (src or {}).get("url", "").strip()
+        if not url:
+            raise HTTPException(status_code=404, detail="No preview URL for channel")
+
+        parsed = urlparse(url)
+        slug = parsed.path.strip("/").split("/")[-1] if parsed.path else ""
+        if slug:
+            card_path = DATA_DIR / "cards" / f"{slug}.png"
+            if card_path.exists():
+                data = card_path.read_bytes()
+                _preview_cache[channel_id] = (time.monotonic(), data, "image/png")
+                return Response(content=data, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+        # Fast path: Hikvision NVR ISAPI JPEG snapshot
+        m = re.search(r"/Streaming/Channels/(\d+)", url, re.IGNORECASE)
+        if m and parsed.hostname and parsed.username is not None:
+            ch_num = m.group(1)
+            # Use main stream channel (e.g. 202 -> 201 or 202 works on Hikvision)
+            snap_url = f"http://{parsed.hostname}/ISAPI/Streaming/channels/{ch_num}/picture"
+            try:
+                auth = httpx.DigestAuth(parsed.username, parsed.password or "")
+                async with httpx.AsyncClient(auth=auth, timeout=3.0) as client:
+                    resp = await client.get(snap_url)
+                    if resp.status_code == 200 and resp.content:
+                        _preview_cache[channel_id] = (time.monotonic(), resp.content, "image/jpeg")
+                        return Response(content=resp.content, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+            except Exception:
+                pass
+
+        # Fallback: single-frame RTSP grab via ffmpeg (rewrite local MediaMTX host to 127.0.0.1)
+        rtsp_url = re.sub(r"^rtsp://172\.16\.0\.155(?::554)?/", "rtsp://127.0.0.1:554/", url)
+        proc = await asyncio.create_subprocess_exec(
+            FFMPEG_BIN, "-y", "-rtsp_transport", "tcp", "-i", rtsp_url,
+            "-frames:v", "1", "-vf", "scale=480:-1", "-q:v", "6", "-f", "image2", "-",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise HTTPException(status_code=504, detail="Preview capture timed out")
+        if proc.returncode != 0 or not stdout:
+            raise HTTPException(status_code=502, detail="Unable to capture preview frame")
+
+        _preview_cache[channel_id] = (time.monotonic(), stdout, "image/jpeg")
+        return Response(content=stdout, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/decoder/state")

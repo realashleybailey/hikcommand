@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { CloudUpload, Download, Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Search, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { CloudUpload, Download, Eye, EyeOff, Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Search, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
@@ -59,6 +59,39 @@ const visibleWindows = computed(() =>
 )
 
 const sourceSearch = ref('')
+const livePreview = ref(localStorage.getItem('hikcommand:videowall:livePreview') === '1')
+const previewTick = ref(Date.now())
+let previewTimer: number | null = null
+
+function startPreviewTimer() {
+  if (previewTimer !== null) return
+  previewTick.value = Date.now()
+  previewTimer = window.setInterval(() => {
+    previewTick.value = Date.now()
+  }, 2000)
+}
+
+function stopPreviewTimer() {
+  if (previewTimer !== null) {
+    clearInterval(previewTimer)
+    previewTimer = null
+  }
+}
+
+watch(livePreview, (val) => {
+  localStorage.setItem('hikcommand:videowall:livePreview', val ? '1' : '0')
+  if (val) startPreviewTimer()
+  else stopPreviewTimer()
+})
+
+function subWinFor(w: any, idx: number) {
+  return (w.sub_windows || []).find((s: any) => Number(s.id) === idx)
+}
+
+function previewSrc(sw: any): string | null {
+  if (!livePreview.value || !sw || sw.signalMode !== 'stream id' || !sw.streamingChannelID) return null
+  return `/api/decoder/preview/${sw.streamingChannelID}?t=${previewTick.value}`
+}
 const visibleSources = computed(() =>
   (state.value.sources || []).filter((s: any) => !(s.signalMode === 'stream id' && String(s.id) === '39')),
 )
@@ -810,6 +843,7 @@ async function restoreSnapshot() {
 
 onMounted(() => {
   load()
+  if (livePreview.value) startPreviewTimer()
   window.addEventListener('mousemove', onPointerMove)
   window.addEventListener('mouseup', onPointerUp)
   window.addEventListener('mousemove', onArrangeMove)
@@ -817,6 +851,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopPreviewTimer()
   window.removeEventListener('mousemove', onPointerMove)
   window.removeEventListener('mouseup', onPointerUp)
   window.removeEventListener('mousemove', onArrangeMove)
@@ -851,6 +886,16 @@ onUnmounted(() => {
         </button>
         <button @click="restoreSnapshot" class="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-slate-200" title="Push saved backup config to decoder">
           <Upload class="w-3.5 h-3.5" /> Restore
+        </button>
+        <button
+          @click="livePreview = !livePreview"
+          class="flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors"
+          :class="livePreview ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25' : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'"
+          title="Toggle live feed preview inside grid cells"
+        >
+          <Eye v-if="livePreview" class="w-3.5 h-3.5" />
+          <EyeOff v-else class="w-3.5 h-3.5" />
+          Live Preview
         </button>
         <button @click="load(true)" class="p-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300" title="Refresh">
           <RefreshCw class="w-4 h-4" />
@@ -945,23 +990,35 @@ onUnmounted(() => {
               @dragleave="dragOverTarget = null"
               @drop="onDropOnCell($event, w, idx)"
               @click.stop="selectWindow(w, idx)"
-              class="border border-slate-800/90 p-1.5 flex flex-col justify-between cursor-pointer hover:bg-indigo-500/10 transition-colors overflow-hidden"
+              class="relative border border-slate-800/90 p-1.5 flex flex-col justify-between cursor-pointer hover:bg-indigo-500/10 transition-colors overflow-hidden"
               :class="[
                 selectedWinId === w.id && selectedSubId === idx ? 'bg-indigo-500/20 border-indigo-400/70' : '',
                 dragOverTarget === `${w.id}:${idx}` ? 'ring-2 ring-inset ring-emerald-400 bg-emerald-500/20' : '',
               ]"
             >
-              <div class="flex items-center justify-between gap-1 text-[10px]">
-                <span class="font-mono text-slate-400">#{{ idx }}</span>
+              <img
+                v-if="previewSrc(subWinFor(w, idx))"
+                :src="previewSrc(subWinFor(w, idx))!"
+                alt=""
+                class="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                @error="($event.target as HTMLImageElement).style.opacity = '0'"
+                @load="($event.target as HTMLImageElement).style.opacity = '1'"
+              />
+              <div
+                v-if="previewSrc(subWinFor(w, idx))"
+                class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-slate-950/75 pointer-events-none"
+              />
+              <div class="relative z-10 flex items-center justify-between gap-1 text-[10px]">
+                <span class="font-mono text-slate-300">#{{ idx }}</span>
                 <span class="flex items-center gap-1">
                   <span v-if="boundAudioForSub(w.id, idx).length" class="px-1 rounded bg-emerald-500/20 text-emerald-300 font-medium">AUDIO</span>
                   <span class="h-2 w-2 rounded-full" :class="subStatus(w.id, idx)?.isLinked ? 'bg-emerald-400' : 'bg-slate-600'" />
                 </span>
               </div>
-              <div class="text-xs font-medium text-slate-100 truncate">
-                {{ sourceLabel((w.sub_windows || []).find((s: any) => Number(s.id) === idx)) }}
+              <div class="relative z-10 text-xs font-medium text-slate-100 truncate drop-shadow">
+                {{ sourceLabel(subWinFor(w, idx)) }}
               </div>
-              <div class="text-[10px] text-slate-400 truncate">
+              <div class="relative z-10 text-[10px] text-slate-300 truncate drop-shadow">
                 <template v-if="subStatus(w.id, idx)?.isLinked">
                   {{ subStatus(w.id, idx).videoFPS }}fps • {{ subStatus(w.id, idx).streamRate }}kbps
                 </template>
