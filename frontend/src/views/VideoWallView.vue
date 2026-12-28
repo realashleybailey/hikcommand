@@ -17,6 +17,8 @@ const newForm = ref({ x: 0, y: 0, width: 1920, height: 1920, streaming_channel_i
 const clickedEmpty = ref<{ x: number; y: number; width: number; height: number; outputName: string } | null>(null)
 const snapGuide = ref<{ x: number | null; y: number | null }>({ x: null, y: null })
 const outputGrid = ref<{ cols: number; rows: number }>({ cols: 2, rows: 1 })
+const arrangeCanvasRef = ref<HTMLElement | null>(null)
+const dragOutState = ref<{ out: any; startX: number; startY: number; origX: number; origY: number } | null>(null)
 
 const wallWidth = computed(() => {
   const outs = (state.value.video_outputs || []).filter((o: any) => o.mapped)
@@ -326,6 +328,49 @@ function onDropOutputOnGrid(e: DragEvent, col: number, row: number) {
   dragged.height = 1920
 }
 
+function startDragArrangeOutput(e: MouseEvent, out: any) {
+  if (e.button !== 0 || !out.mapped) return
+  dragOutState.value = {
+    out,
+    startX: e.clientX,
+    startY: e.clientY,
+    origX: Number(out.x || 0),
+    origY: Number(out.y || 0),
+  }
+}
+
+function onArrangeMove(e: MouseEvent) {
+  if (!dragOutState.value || !arrangeCanvasRef.value) return
+  const rect = arrangeCanvasRef.value.getBoundingClientRect()
+  const maxArrangeW = Math.max(7680, wallWidth.value + 1920)
+  const maxArrangeH = Math.max(3840, wallHeight.value + 1920)
+  const dx = ((e.clientX - dragOutState.value.startX) / rect.width) * maxArrangeW
+  const dy = ((e.clientY - dragOutState.value.startY) / rect.height) * maxArrangeH
+  const o = dragOutState.value.out
+
+  let nx = Math.max(0, Math.round((dragOutState.value.origX + dx) / 40) * 40)
+  let ny = Math.max(0, Math.round((dragOutState.value.origY + dy) / 40) * 40)
+
+  // Magnetic snap to other mapped outputs (Windows Display Settings style)
+  for (const other of (state.value.video_outputs || []).filter((x: any) => x.mapped && x.id !== o.id)) {
+    const oRight = other.x + other.width
+    const oBot = other.y + other.height
+    if (Math.abs(nx - oRight) < 150) nx = oRight
+    else if (Math.abs(nx + o.width - other.x) < 150) nx = Math.max(0, other.x - o.width)
+    else if (Math.abs(nx - other.x) < 150) nx = other.x
+
+    if (Math.abs(ny - oBot) < 150) ny = oBot
+    else if (Math.abs(ny + o.height - other.y) < 150) ny = Math.max(0, other.y - o.height)
+    else if (Math.abs(ny - other.y) < 150) ny = other.y
+  }
+  o.x = nx
+  o.y = ny
+}
+
+function onArrangeUp() {
+  dragOutState.value = null
+}
+
 function onToggleOutputMapped(o: any) {
   if (o.mapped) {
     const others = (state.value.video_outputs || []).filter((x: any) => x.mapped && x.id !== o.id)
@@ -563,11 +608,15 @@ onMounted(() => {
   load()
   window.addEventListener('mousemove', onPointerMove)
   window.addEventListener('mouseup', onPointerUp)
+  window.addEventListener('mousemove', onArrangeMove)
+  window.addEventListener('mouseup', onArrangeUp)
 })
 
 onUnmounted(() => {
   window.removeEventListener('mousemove', onPointerMove)
   window.removeEventListener('mouseup', onPointerUp)
+  window.removeEventListener('mousemove', onArrangeMove)
+  window.removeEventListener('mouseup', onArrangeUp)
 })
 </script>
 
@@ -611,7 +660,7 @@ onUnmounted(() => {
         @click="onClickEmptyCanvas"
         @dragover.prevent
         @drop="onDropOnCanvas"
-        class="relative w-full bg-slate-950 border border-slate-800 rounded-lg overflow-hidden select-none"
+        class="relative w-full min-h-[340px] bg-slate-950 border border-slate-800 rounded-lg overflow-hidden select-none"
         :style="{ aspectRatio: `${wallWidth} / ${wallHeight}` }"
       >
         <!-- Magnetic Snap Guides -->
@@ -923,6 +972,36 @@ onUnmounted(() => {
           <button @click="saveOutputsMapping" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white">
             <Save class="w-3.5 h-3.5" /> Save Output Mapping
           </button>
+        </div>
+      </div>
+
+      <!-- Windows Display Settings-Style Freeform Output Arrangement -->
+      <div class="space-y-2">
+        <div class="text-xs text-slate-400 flex justify-between">
+          <span>Freeform Display Arrangement (drag monitors to snap into any custom layout: L-shape, stacked, side-by-side)</span>
+        </div>
+        <div
+          ref="arrangeCanvasRef"
+          class="relative w-full h-64 rounded-lg border border-slate-800 bg-slate-950 overflow-hidden select-none"
+        >
+          <div
+            v-for="o in (state.video_outputs || []).filter((x: any) => x.mapped)"
+            :key="`arr-${o.id}`"
+            @mousedown="startDragArrangeOutput($event, o)"
+            class="absolute rounded-lg border-2 border-indigo-400/70 bg-indigo-500/20 hover:bg-indigo-500/30 p-2 flex flex-col justify-between cursor-grab active:cursor-grabbing"
+            :style="{
+              left: `${(o.x / Math.max(7680, wallWidth + 1920)) * 100}%`,
+              top: `${(o.y / Math.max(3840, wallHeight + 1920)) * 100}%`,
+              width: `${(o.width / Math.max(7680, wallWidth + 1920)) * 100}%`,
+              height: `${(o.height / Math.max(3840, wallHeight + 1920)) * 100}%`,
+            }"
+          >
+            <div class="flex items-center justify-between text-xs font-semibold text-white">
+              <span>{{ o.name }}</span>
+              <button @click.stop="o.mapped = false" class="text-slate-300 hover:text-rose-400 text-[11px]">✕</button>
+            </div>
+            <div class="text-[10px] font-mono text-indigo-200">({{ o.x }}, {{ o.y }})</div>
+          </div>
         </div>
       </div>
 
