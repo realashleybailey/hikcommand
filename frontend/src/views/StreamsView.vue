@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Pencil, Plus, RotateCw, Trash2, X } from 'lucide-vue-next'
+import { CloudUpload, Pencil, Plus, RotateCw, Trash2, X } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { useToastStore } from '../stores/toast'
 
@@ -86,6 +86,15 @@ async function remove(id: number) {
   await load()
 }
 
+async function syncToDecoder() {
+  try {
+    const res = await api<any>('/api/decoder/sync-streams', { method: 'POST' })
+    toast.success(`Synced to decoder: ${res.created.length} created, ${res.updated.length} updated`)
+  } catch (e: any) {
+    toast.error(e.message)
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -96,9 +105,14 @@ onMounted(load)
         <h1 class="text-2xl font-semibold text-white">Streams &amp; Restreaming</h1>
         <p class="text-sm text-slate-400">BBC News, Proxmox Vitals, Voice Announcer &amp; custom RTSP/HLS restreams</p>
       </div>
-      <button @click="openNew" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white">
-        <Plus class="w-4 h-4" /> New Stream
-      </button>
+      <div class="flex items-center gap-2">
+        <button @click="syncToDecoder" class="flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 px-3.5 py-2 text-xs font-medium text-indigo-200">
+          <CloudUpload class="w-4 h-4" /> Sync to Decoder
+        </button>
+        <button @click="openNew" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white">
+          <Plus class="w-4 h-4" /> New Stream
+        </button>
+      </div>
     </div>
 
     <form v-if="showForm" @submit.prevent="saveStream" class="rounded-xl border border-indigo-500/40 bg-slate-900/90 p-5 space-y-4 text-xs">

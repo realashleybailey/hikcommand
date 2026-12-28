@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Trash2, Volume2, VolumeX } from 'lucide-vue-next'
+import { CloudUpload, Download, Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { useToastStore } from '../stores/toast'
 
@@ -618,6 +618,35 @@ async function loadScene() {
   }
 }
 
+async function syncStreamsToDecoder() {
+  try {
+    const res = await api<any>('/api/decoder/sync-streams', { method: 'POST' })
+    toast.success(`Synced streams: ${res.created.length} created, ${res.updated.length} updated, ${res.unchanged.length} ok`)
+    await load()
+  } catch (e: any) {
+    toast.error(e.message)
+  }
+}
+
+async function saveSnapshot() {
+  try {
+    const res = await api<any>('/api/decoder/snapshot', { method: 'POST' })
+    toast.success(`Saved decoder snapshot (${res.windows} windows, ${res.outputs} outputs)`)
+  } catch (e: any) {
+    toast.error(e.message)
+  }
+}
+
+async function restoreSnapshot() {
+  try {
+    const res = await api<any>('/api/decoder/restore', { method: 'POST' })
+    toast.success(`Synced snapshot to decoder (${res.restored_windows} windows restored)`)
+    await load()
+  } catch (e: any) {
+    toast.error(e.message)
+  }
+}
+
 onMounted(() => {
   load()
   window.addEventListener('mousemove', onPointerMove)
@@ -652,6 +681,15 @@ onUnmounted(() => {
         </button>
         <button @click="saveScene" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-medium text-white">
           <Save class="w-3.5 h-3.5" /> Save Scene
+        </button>
+        <button @click="syncStreamsToDecoder" class="flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 px-3 py-2 text-xs font-medium text-indigo-200" title="Push all HikCommand RTSP streams to decoder">
+          <CloudUpload class="w-3.5 h-3.5" /> Sync Streams
+        </button>
+        <button @click="saveSnapshot" class="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-slate-200" title="Backup current decoder config to HikCommand">
+          <Download class="w-3.5 h-3.5" /> Backup
+        </button>
+        <button @click="restoreSnapshot" class="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-slate-200" title="Push saved backup config to decoder">
+          <Upload class="w-3.5 h-3.5" /> Restore
         </button>
         <button @click="load" class="p-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300" title="Refresh">
           <RefreshCw class="w-4 h-4" />

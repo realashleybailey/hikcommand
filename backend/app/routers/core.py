@@ -241,6 +241,123 @@ async def load_decoder_scene(scene_id: int, user: User = Depends(get_current_use
     return {"ok": True}
 
 
+@router.post("/decoder/sync-streams")
+async def sync_streams_to_decoder(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    import os
+    import socket
+    host_ip = os.environ.get("HIKCOMMAND_PUBLIC_IP")
+    if not host_ip:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("172.17.0.69", 80))
+            host_ip = s.getsockname()[0]
+            s.close()
+        except Exception:
+            host_ip = "172.16.0.155"
+
+    decoder_client._sources_cache = []
+    sources = await decoder_client.get_signal_sources()
+    streams = session.exec(select(StreamConfig).where(StreamConfig.enabled == True)).all()
+
+    created, updated, unchanged, errors = [], [], [], []
+    for st in streams:
+        target_url = f"rtsp://{host_ip}:554/{st.slug}"
+        match = next(
+            (src for src in sources if src.get("signalMode") == "stream id" and (
+                (src.get("url") or "").rstrip("/").endswith(f"/{st.slug}")
+                or src.get("name", "").lower() == st.name.lower()
+            )),
+            None,
+        )
+        try:
+            if not match:
+                await decoder_client.upsert_streaming_channel(st.name, target_url)
+                created.append(st.slug)
+            elif (match.get("url") or "").strip() != target_url:
+                await decoder_client.upsert_streaming_channel(st.name, target_url, channel_id=str(match["id"]), group=match.get("group", "NVR"))
+                updated.append(st.slug)
+            else:
+                unchanged.append(st.slug)
+        except Exception as exc:
+            errors.append({"slug": st.slug, "error": str(exc)})
+    return {"host_ip": host_ip, "created": created, "updated": updated, "unchanged": unchanged, "errors": errors}
+
+
+@router.get("/decoder/snapshot")
+def get_decoder_snapshot(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(IntegrationSetting, "decoder_snapshot")
+    if not row:
+        return {"exists": False}
+    return {"exists": True, "updated_at": row.updated_at.isoformat(), **json.loads(row.value_json)}
+
+
+@router.post("/decoder/snapshot")
+async def save_decoder_snapshot(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    windows, audio, video_outputs = await asyncio.gather(
+        decoder_client.get_windows(),
+        decoder_client.get_audio_outputs(),
+        decoder_client.get_video_outputs(),
+    )
+    payload = {"windows": windows, "audio_outputs": audio, "video_outputs": video_outputs}
+    row = session.get(IntegrationSetting, "decoder_snapshot")
+    if not row:
+        row = IntegrationSetting(key="decoder_snapshot")
+    row.value_json = json.dumps(payload)
+    session.add(row)
+    session.commit()
+    return {"ok": True, "windows": len(windows), "outputs": sum(1 for o in video_outputs if o.get("mapped"))}
+
+
+@router.post("/decoder/restore")
+async def restore_decoder_snapshot(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(IntegrationSetting, "decoder_snapshot")
+    if not row:
+        raise HTTPException(status_code=404, detail="No decoder snapshot saved yet")
+    snap = json.loads(row.value_json)
+
+    # 1. Restore physical outputs mapping
+    await decoder_client.set_wall_outputs(snap.get("video_outputs", []))
+
+    # 2. Clear current windows & recreate snapshot windows in layer order
+    current_wins = await decoder_client.get_windows()
+    for w in current_wins:
+        await decoder_client.delete_window(w["id"])
+
+    id_map: dict[str, str] = {}
+    sorted_wins = sorted(snap.get("windows", []), key=lambda x: x.get("layer_idx", 0))
+    for w in sorted_wins:
+        subs = w.get("sub_windows", [])
+        first = subs[0] if subs else {}
+        sig_mode = first.get("signalMode", "stream id")
+        new_id = await decoder_client.create_window(
+            int(w.get("x", 0)),
+            int(w.get("y", 0)),
+            int(w.get("width", 1920)),
+            int(w.get("height", 1920)),
+            streaming_channel_id=int(first.get("streamingChannelID") or 0),
+            window_mode=int(w.get("window_mode", 1)),
+            signal_mode=sig_mode,
+            video_input_channel_id=int(first.get("videoInputChannelID") or 0),
+        )
+        if int(w.get("window_mode", 1)) > 1 and subs:
+            await decoder_client.update_window(
+                new_id, int(w.get("x", 0)), int(w.get("y", 0)),
+                int(w.get("width", 1920)), int(w.get("height", 1920)),
+                int(w.get("window_mode", 1)), subs,
+            )
+        id_map[str(w.get("id"))] = new_id
+
+    # 3. Restore audio bindings
+    for a in snap.get("audio_outputs", []):
+        if a.get("enabled") and str(a.get("windowID")) in id_map:
+            await decoder_client.set_audio_output(
+                a["id"], True, 1, id_map[str(a["windowID"])], int(a.get("subWinID", 1))
+            )
+
+    await decoder_client.save_scene(1)
+    return {"ok": True, "restored_windows": len(id_map)}
+
+
 # --- Announcements ---
 
 class SpeakBody(BaseModel):

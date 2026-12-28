@@ -395,6 +395,29 @@ class DecoderClient:
             raise RuntimeError(f"Unexpected decoder response: {resp}")
         return m.group(1)
 
+    async def upsert_streaming_channel(self, name: str, url: str, channel_id: str | None = None, group: str = "NVR") -> str:
+        cid_xml = f"<id>{channel_id}</id>" if channel_id else ""
+        xml = (
+            f'<StreamInputChannel version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+            f'{cid_xml}'
+            f'<name>{name}</name>'
+            f'<group>{group}</group>'
+            f'<startDecoding>false</startDecoding>'
+            f'<StreamInput version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+            f'<streamInputMode>realtime</streamInputMode>'
+            f'<StreamInputRealtime><durationInUnit>0</durationInUnit>'
+            f'<StreamRealtimeUnitList><StreamRealtimeUnit version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+            f'<streamType>in URL</streamType><StreamInURL><URL>{url}</URL></StreamInURL>'
+            f'</StreamRealtimeUnit></StreamRealtimeUnitList></StreamInputRealtime>'
+            f'<streamEncryptEnable>false</streamEncryptEnable>'
+            f'</StreamInput></StreamInputChannel>'
+        )
+        self._sources_cache = []
+        self._sources_cached_at = 0.0
+        if channel_id:
+            return await self._request("PUT", f"/ISAPI/DisplayDev/Video/streaming/channels/{channel_id}", xml)
+        return await self._request("POST", "/ISAPI/DisplayDev/Video/streaming/channels", xml)
+
     async def delete_window(self, window_id: str) -> None:
         cfg = self._get_cfg()
         wall_id = cfg.get("wall_id", 1)
