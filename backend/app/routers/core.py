@@ -277,7 +277,7 @@ async def get_announce_outputs(user: User = Depends(get_current_user)):
     for idx, a in enumerate(audio, start=1):
         out.append({
             "id": a["id"],
-            "name": f"HDMI {idx}",
+            "name": f"HDMI {idx} / Line Out {idx}",
             "mapped_on_wall": idx in mapped_hdmi_ports,
             "enabled": bool(a.get("enabled") and a.get("windowID") in announce_win_ids),
         })

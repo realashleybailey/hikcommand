@@ -911,7 +911,7 @@ onUnmounted(() => {
           </h2>
           <div v-for="o in state.audio_outputs" :key="o.id" class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-2 text-xs">
             <div class="flex items-center justify-between">
-              <span class="font-medium text-slate-200">{{ o.channelName.replace('AUDIO_OUT_', 'HDMI ') }} Audio</span>
+              <span class="font-medium text-slate-200">{{ o.channelName.replace('AUDIO_OUT_', 'HDMI / Line Out ') }}</span>
               <div class="flex items-center gap-1.5">
                 <button @click="bindAudioToSelected(o, true)" class="rounded px-2 py-0.5 text-[11px] font-medium bg-indigo-600/80 hover:bg-indigo-500 text-white" title="Bind to currently selected cell">
                   Bind #{{ selectedSubId }}
