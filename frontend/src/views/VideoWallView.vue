@@ -16,6 +16,7 @@ const editForm = ref<any>(null)
 const newForm = ref({ x: 0, y: 0, width: 1920, height: 1920, streaming_channel_id: 1, window_mode: 1 })
 const clickedEmpty = ref<{ x: number; y: number; width: number; height: number; outputName: string } | null>(null)
 const snapGuide = ref<{ x: number | null; y: number | null }>({ x: null, y: null })
+const outputGrid = ref<{ cols: number; rows: number }>({ cols: 2, rows: 1 })
 
 const wallWidth = computed(() => {
   const outs = (state.value.video_outputs || []).filter((o: any) => o.mapped)
@@ -105,6 +106,11 @@ function isProtectedWindow(w: any): boolean {
 async function load() {
   errMsg.value = ''
   state.value = await api('/api/decoder/state')
+  const mapped = (state.value.video_outputs || []).filter((o: any) => o.mapped)
+  const maxCol = mapped.reduce((acc: number, o: any) => Math.max(acc, Math.ceil(((o.x || 0) + (o.width || 1920)) / 1920)), 2)
+  const maxRow = mapped.reduce((acc: number, o: any) => Math.max(acc, Math.ceil(((o.y || 0) + (o.height || 1920)) / 1920)), 1)
+  outputGrid.value.cols = Math.max(outputGrid.value.cols, maxCol)
+  outputGrid.value.rows = Math.max(outputGrid.value.rows, maxRow)
   if (!selectedWinId.value && state.value.windows?.length) {
     selectWindow(state.value.windows[0], 1)
   } else if (selectedWindow.value) {
@@ -275,6 +281,42 @@ async function saveOutputsMapping() {
   } catch (err: any) {
     errMsg.value = err.message
   }
+}
+
+function onDragOutput(e: DragEvent, out: any) {
+  if (!e.dataTransfer) return
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('application/hik-output', String(out.id))
+}
+
+function outputAtGridCell(col: number, row: number) {
+  const gx = col * 1920
+  const gy = row * 1920
+  return (state.value.video_outputs || []).find((o: any) => o.mapped && o.x === gx && o.y === gy) || null
+}
+
+function onDropOutputOnGrid(e: DragEvent, col: number, row: number) {
+  e.preventDefault()
+  const outId = e.dataTransfer?.getData('application/hik-output')
+  if (!outId) return
+  const dragged = (state.value.video_outputs || []).find((o: any) => String(o.id) === outId)
+  if (!dragged) return
+  const gx = col * 1920
+  const gy = row * 1920
+  const occupant = outputAtGridCell(col, row)
+  if (occupant && occupant.id !== dragged.id) {
+    if (dragged.mapped) {
+      occupant.x = dragged.x
+      occupant.y = dragged.y
+    } else {
+      occupant.mapped = false
+    }
+  }
+  dragged.mapped = true
+  dragged.x = gx
+  dragged.y = gy
+  dragged.width = 1920
+  dragged.height = 1920
 }
 
 function onToggleOutputMapped(o: any) {
@@ -843,14 +885,78 @@ onUnmounted(() => {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 class="text-sm font-semibold text-white">Physical Video Outputs (2× BNC, 4× HDMI)</h2>
-          <p class="text-xs text-slate-400">Map any of the 6 decoder outputs onto VideoWall1 coordinates</p>
+          <p class="text-xs text-slate-400">Drag any HDMI or BNC output into a grid slot, then click Save Output Mapping</p>
         </div>
-        <button @click="saveOutputsMapping" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white">
-          <Save class="w-3.5 h-3.5" /> Save Output Mapping
-        </button>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-slate-400">Grid:</span>
+          <select
+            :value="`${outputGrid.cols}x${outputGrid.rows}`"
+            @change="(() => { const [c, r] = ($event.target as HTMLSelectElement).value.split('x').map(Number); outputGrid = { cols: c, rows: r } })()"
+            class="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+          >
+            <option value="2x1">2×1 (2 screens)</option>
+            <option value="3x1">3×1 (3 screens)</option>
+            <option value="4x1">4×1 (4 wide)</option>
+            <option value="2x2">2×2 (4 grid)</option>
+            <option value="3x2">3×2 (6 grid)</option>
+          </select>
+          <button @click="saveOutputsMapping" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white">
+            <Save class="w-3.5 h-3.5" /> Save Output Mapping
+          </button>
+        </div>
       </div>
+
+      <!-- Visual Output Placement Grid -->
+      <div
+        class="grid gap-2 bg-slate-950/80 p-3 rounded-lg border border-slate-800"
+        :style="{ gridTemplateColumns: `repeat(${outputGrid.cols}, minmax(0, 1fr))` }"
+      >
+        <template v-for="r in outputGrid.rows" :key="`r-${r}`">
+          <div
+            v-for="c in outputGrid.cols"
+            :key="`c-${r}-${c}`"
+            @dragover.prevent
+            @drop="onDropOutputOnGrid($event, c - 1, r - 1)"
+            class="h-24 rounded-lg border border-dashed flex flex-col items-center justify-center p-2 text-xs transition-colors"
+            :class="outputAtGridCell(c - 1, r - 1) ? 'border-indigo-500/60 bg-indigo-500/15' : 'border-slate-700 bg-slate-900/40'"
+          >
+            <template v-if="outputAtGridCell(c - 1, r - 1)">
+              <div
+                draggable="true"
+                @dragstart="onDragOutput($event, outputAtGridCell(c - 1, r - 1))"
+                class="w-full h-full flex flex-col justify-between cursor-grab active:cursor-grabbing"
+              >
+                <div class="flex items-center justify-between">
+                  <span class="font-semibold text-white">{{ outputAtGridCell(c - 1, r - 1).name }}</span>
+                  <button
+                    @click="outputAtGridCell(c - 1, r - 1).mapped = false"
+                    class="text-slate-400 hover:text-rose-400 text-[11px]"
+                    title="Remove from wall"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">{{ outputAtGridCell(c - 1, r - 1).resolution || 'No Signal' }}</div>
+                <div class="text-[10px] font-mono text-indigo-300">({{ (c - 1) * 1920 }}, {{ (r - 1) * 1920 }})</div>
+              </div>
+            </template>
+            <template v-else>
+              <span class="text-slate-500">Drop Output</span>
+              <span class="text-[10px] font-mono text-slate-600">({{ (c - 1) * 1920 }}, {{ (r - 1) * 1920 }})</span>
+            </template>
+          </div>
+        </template>
+      </div>
+
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
-        <div v-for="o in state.video_outputs" :key="o.id" class="rounded-lg border p-3 space-y-2.5" :class="o.mapped ? 'border-indigo-500/40 bg-slate-950/80' : 'border-slate-800 bg-slate-950/40'">
+        <div
+          v-for="o in state.video_outputs"
+          :key="o.id"
+          draggable="true"
+          @dragstart="onDragOutput($event, o)"
+          class="rounded-lg border p-3 space-y-2.5 cursor-grab active:cursor-grabbing"
+          :class="o.mapped ? 'border-indigo-500/40 bg-slate-950/80' : 'border-slate-800 bg-slate-950/40'"
+        >
           <div class="flex items-center justify-between">
             <div>
               <span class="font-semibold text-white">{{ o.name }}</span>
