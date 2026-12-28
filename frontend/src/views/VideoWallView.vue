@@ -859,22 +859,27 @@ onUnmounted(() => {
     </div>
 
     <!-- Unified Side-by-Side Video Wall Canvas & Draggable Signal Sources -->
-    <div class="rounded-2xl border border-slate-800/90 bg-slate-900/70 backdrop-blur-sm shadow-xl overflow-hidden flex flex-col lg:flex-row">
+    <div class="rounded-2xl border border-slate-800/90 bg-slate-900/70 backdrop-blur-sm shadow-xl overflow-hidden flex flex-col lg:flex-row lg:h-[calc(100vh-10.5rem)] lg:min-h-[440px] lg:max-h-[780px]">
       <!-- Left Stage: Interactive Wall Canvas -->
-      <div class="flex-1 min-w-0 p-4 lg:p-5 flex flex-col gap-3">
-        <div class="text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex-1 min-w-0 min-h-0 p-3.5 lg:p-4 flex flex-col gap-2.5">
+        <div class="text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <span class="inline-flex items-center gap-1.5 rounded-md bg-slate-800/70 px-2 py-0.5 font-mono text-[11px] text-slate-300">HDMI 1 (x: 0–1920)</span>
           <span class="text-slate-400">Drag a source onto any cell or empty space</span>
           <span class="inline-flex items-center gap-1.5 rounded-md bg-slate-800/70 px-2 py-0.5 font-mono text-[11px] text-slate-300">HDMI 3 (x: 1920–3840)</span>
         </div>
-        <div
-          ref="canvasRef"
-          @click="onClickEmptyCanvas"
-          @dragover.prevent
-          @drop="onDropOnCanvas"
-          class="relative w-full min-h-[340px] bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden select-none shadow-inner"
-          :style="{ aspectRatio: `${wallWidth} / ${wallHeight}` }"
-        >
+        <div class="flex-1 min-h-0 flex items-center justify-center">
+          <div
+            ref="canvasRef"
+            @click="onClickEmptyCanvas"
+            @dragover.prevent
+            @drop="onDropOnCanvas"
+            class="relative max-w-full max-h-full bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden select-none shadow-inner"
+            :style="{
+              aspectRatio: `${wallWidth} / ${wallHeight}`,
+              height: wallWidth <= wallHeight ? '100%' : 'auto',
+              width: wallWidth > wallHeight ? '100%' : 'auto',
+            }"
+          >
         <!-- Magnetic Snap Guides -->
         <div v-if="snapGuide.x !== null" class="absolute inset-y-0 w-px bg-emerald-400/80 z-50 pointer-events-none" :style="{ left: `${(snapGuide.x / wallWidth) * 100}%` }" />
         <div v-if="snapGuide.y !== null" class="absolute inset-x-0 h-px bg-emerald-400/80 z-50 pointer-events-none" :style="{ top: `${(snapGuide.y / wallHeight) * 100}%` }" />
@@ -976,11 +981,12 @@ onUnmounted(() => {
             class="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize bg-indigo-500/40 hover:bg-indigo-400 rounded-tl"
             title="Drag to resize"
           />
-        </div>
+          </div>
+          </div>
         </div>
 
         <!-- Click-Empty-Space Quick Grid Builder -->
-        <div v-if="clickedEmpty" class="rounded-xl border border-indigo-500/40 bg-indigo-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div v-if="clickedEmpty" class="shrink-0 rounded-xl border border-indigo-500/40 bg-indigo-950/40 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
             <div class="font-semibold text-white">Configure Grid on {{ clickedEmpty.outputName }} ({{ clickedEmpty.x }}, {{ clickedEmpty.y }} • {{ clickedEmpty.width }}×{{ clickedEmpty.height }})</div>
             <div class="text-slate-400 mt-0.5">Pick a split layout to open immediately on this output</div>
@@ -1001,8 +1007,8 @@ onUnmounted(() => {
       </div>
 
       <!-- Connected Right Dock: Draggable Signal Sources -->
-      <div class="w-full lg:w-80 xl:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-800/90 bg-slate-950/55 flex flex-col">
-        <div class="px-4 py-3 border-b border-slate-800/80 space-y-2.5">
+      <div class="w-full lg:w-80 xl:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-800/90 bg-slate-950/55 flex flex-col min-h-0">
+        <div class="px-4 py-3 border-b border-slate-800/80 space-y-2.5 shrink-0">
           <div class="flex items-center justify-between gap-2">
             <span class="text-sm font-semibold text-white tracking-tight">Signal Sources</span>
             <span class="rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
@@ -1019,7 +1025,7 @@ onUnmounted(() => {
             />
           </div>
         </div>
-        <div class="p-2.5 space-y-1.5 max-h-80 lg:max-h-[540px] overflow-y-auto">
+        <div class="p-2.5 space-y-1.5 max-h-80 lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto">
           <div
             v-for="src in filteredSources"
             :key="`${src.signalMode}:${src.id}`"
