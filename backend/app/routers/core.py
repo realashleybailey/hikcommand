@@ -17,6 +17,7 @@ from ..services.announcer import announcer
 from ..services.decoder_client import decoder_client
 from ..services.doorbell import doorbell_service
 from ..services.event_bus import event_bus
+from ..services.preview_hub import preview_hub
 from ..services.proxmox_poller import proxmox_poller
 from ..services.stream_manager import stream_manager
 
@@ -703,3 +704,22 @@ async def ws_events(ws: WebSocket):
             await ws.receive_text()
     except WebSocketDisconnect:
         event_bus.disconnect_ws(ws)
+
+
+@router.websocket("/decoder/ws/preview")
+async def ws_decoder_preview(ws: WebSocket):
+    await ws.accept()
+    try:
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+                channels = msg.get("channels", [])
+                if isinstance(channels, list):
+                    await preview_hub.set_channels(ws, [str(c) for c in channels])
+            except Exception:
+                pass
+    except WebSocketDisconnect:
+        await preview_hub.remove(ws)
+    except Exception:
+        await preview_hub.remove(ws)

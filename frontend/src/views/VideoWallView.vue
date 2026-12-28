@@ -63,37 +63,119 @@ const visibleWindows = computed(() =>
 
 const sourceSearch = ref('')
 const livePreview = ref(localStorage.getItem('hikcommand:videowall:livePreview') === '1')
-const previewTick = ref(Date.now())
-let previewTimer: number | null = null
+let previewWs: WebSocket | null = null
+let previewReconnectTimer: number | null = null
+const cellCanvases = new Map<string, { chId: string; el: HTMLCanvasElement }>()
 
-function startPreviewTimer() {
-  if (previewTimer !== null) return
-  previewTick.value = Date.now()
-  previewTimer = window.setInterval(() => {
-    previewTick.value = Date.now()
-  }, 2000)
+const activePreviewChannels = computed(() => {
+  const set = new Set<string>()
+  for (const w of visibleWindows.value) {
+    for (const sw of w.sub_windows || []) {
+      if (sw.signalMode === 'stream id' && sw.streamingChannelID) {
+        set.add(String(sw.streamingChannelID))
+      }
+    }
+  }
+  return Array.from(set)
+})
+
+function setCellCanvas(winId: string, idx: number, sw: any, el: any) {
+  const key = `${winId}:${idx}`
+  if (el && livePreview.value && sw?.signalMode === 'stream id' && sw?.streamingChannelID) {
+    cellCanvases.set(key, { chId: String(sw.streamingChannelID), el: el as HTMLCanvasElement })
+  } else {
+    cellCanvases.delete(key)
+  }
 }
 
-function stopPreviewTimer() {
-  if (previewTimer !== null) {
-    clearInterval(previewTimer)
-    previewTimer = null
+function sendPreviewChannels() {
+  if (previewWs && previewWs.readyState === WebSocket.OPEN) {
+    previewWs.send(JSON.stringify({ channels: activePreviewChannels.value }))
   }
+}
+
+function startPreviewWs() {
+  if (previewWs || !livePreview.value) return
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const ws = new WebSocket(`${proto}//${location.host}/api/decoder/ws/preview`)
+  ws.binaryType = 'arraybuffer'
+  previewWs = ws
+  ws.onopen = () => sendPreviewChannels()
+  ws.onmessage = async (ev) => {
+    if (!(ev.data instanceof ArrayBuffer) || ev.data.byteLength < 3) return
+    const bytes = new Uint8Array(ev.data)
+    const chLen = bytes[0]
+    if (ev.data.byteLength <= 1 + chLen) return
+    const chId = new TextDecoder().decode(bytes.subarray(1, 1 + chLen))
+    const blob = new Blob([bytes.subarray(1 + chLen)], { type: 'image/jpeg' })
+    let bitmap: ImageBitmap | null = null
+    try {
+      bitmap = await createImageBitmap(blob)
+      for (const entry of cellCanvases.values()) {
+        if (entry.chId !== chId) continue
+        const canvas = entry.el
+        const dw = canvas.clientWidth || 320
+        const dh = canvas.clientHeight || 180
+        if (canvas.width !== dw || canvas.height !== dh) {
+          canvas.width = dw
+          canvas.height = dh
+        }
+        const ctx = canvas.getContext('2d')
+        if (!ctx) continue
+        // object-cover scaling
+        const scale = Math.max(dw / bitmap.width, dh / bitmap.height)
+        const sw = dw / scale
+        const sh = dh / scale
+        const sx = (bitmap.width - sw) / 2
+        const sy = (bitmap.height - sh) / 2
+        ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, dw, dh)
+      }
+    } catch {
+      // ignore decode error
+    } finally {
+      bitmap?.close()
+    }
+  }
+  ws.onclose = () => {
+    if (previewWs === ws) previewWs = null
+    if (livePreview.value) {
+      previewReconnectTimer = window.setTimeout(() => {
+        previewReconnectTimer = null
+        startPreviewWs()
+      }, 1500)
+    }
+  }
+}
+
+function stopPreviewWs() {
+  if (previewReconnectTimer !== null) {
+    clearTimeout(previewReconnectTimer)
+    previewReconnectTimer = null
+  }
+  if (previewWs) {
+    const ws = previewWs
+    previewWs = null
+    ws.close()
+  }
+  cellCanvases.clear()
 }
 
 watch(livePreview, (val) => {
   localStorage.setItem('hikcommand:videowall:livePreview', val ? '1' : '0')
-  if (val) startPreviewTimer()
-  else stopPreviewTimer()
+  if (val) startPreviewWs()
+  else stopPreviewWs()
+})
+
+watch(activePreviewChannels, () => {
+  if (livePreview.value) sendPreviewChannels()
 })
 
 function subWinFor(w: any, idx: number) {
   return (w.sub_windows || []).find((s: any) => Number(s.id) === idx)
 }
 
-function previewSrc(sw: any): string | null {
-  if (!livePreview.value || !sw || sw.signalMode !== 'stream id' || !sw.streamingChannelID) return null
-  return `/api/decoder/preview/${sw.streamingChannelID}?t=${previewTick.value}`
+function hasLiveCanvas(sw: any): boolean {
+  return Boolean(livePreview.value && sw && sw.signalMode === 'stream id' && sw.streamingChannelID)
 }
 const visibleSources = computed(() =>
   (state.value.sources || []).filter((s: any) => !(s.signalMode === 'stream id' && String(s.id) === '39')),
@@ -846,7 +928,7 @@ async function restoreSnapshot() {
 
 onMounted(() => {
   load()
-  if (livePreview.value) startPreviewTimer()
+  if (livePreview.value) startPreviewWs()
   window.addEventListener('mousemove', onPointerMove)
   window.addEventListener('mouseup', onPointerUp)
   window.addEventListener('mousemove', onArrangeMove)
@@ -854,7 +936,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  stopPreviewTimer()
+  stopPreviewWs()
   window.removeEventListener('mousemove', onPointerMove)
   window.removeEventListener('mouseup', onPointerUp)
   window.removeEventListener('mousemove', onArrangeMove)
@@ -999,17 +1081,14 @@ onUnmounted(() => {
                 dragOverTarget === `${w.id}:${idx}` ? 'ring-2 ring-inset ring-emerald-400 bg-emerald-500/20' : '',
               ]"
             >
-              <img
-                v-if="previewSrc(subWinFor(w, idx))"
-                :src="previewSrc(subWinFor(w, idx))!"
-                alt=""
-                class="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
-                @error="($event.target as HTMLImageElement).style.opacity = '0'"
-                @load="($event.target as HTMLImageElement).style.opacity = '1'"
+              <canvas
+                v-if="hasLiveCanvas(subWinFor(w, idx))"
+                :ref="(el) => setCellCanvas(w.id, idx, subWinFor(w, idx), el)"
+                class="absolute inset-0 w-full h-full pointer-events-none select-none"
               />
               <div
-                v-if="previewSrc(subWinFor(w, idx))"
-                class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-slate-950/75 pointer-events-none"
+                v-if="hasLiveCanvas(subWinFor(w, idx))"
+                class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/15 to-slate-950/75 pointer-events-none"
               />
               <div class="relative z-10 flex items-center justify-between gap-1 text-[10px]">
                 <span class="font-mono text-slate-300">#{{ idx }}</span>
