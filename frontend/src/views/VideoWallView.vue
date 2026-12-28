@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { CloudUpload, Download, Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
+import { CloudUpload, Download, Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Search, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
 import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
@@ -58,9 +58,20 @@ const visibleWindows = computed(() =>
   (state.value.windows || []).filter((w: any) => !(w.sub_windows || []).some((s: any) => String(s.streamingChannelID) === '39')),
 )
 
+const sourceSearch = ref('')
 const visibleSources = computed(() =>
   (state.value.sources || []).filter((s: any) => !(s.signalMode === 'stream id' && String(s.id) === '39')),
 )
+const filteredSources = computed(() => {
+  const q = sourceSearch.value.trim().toLowerCase()
+  if (!q) return visibleSources.value
+  return visibleSources.value.filter(
+    (s: any) =>
+      String(s.name || '').toLowerCase().includes(q) ||
+      String(s.group || '').toLowerCase().includes(q) ||
+      String(s.id || '').includes(q),
+  )
+})
 
 const selectedWindow = computed(() => (state.value.windows || []).find((w: any) => w.id === selectedWinId.value) || null)
 
@@ -614,9 +625,50 @@ async function addWindow() {
 }
 
 async function quickOpenSource(src: any, x: number) {
-  if (src.signalMode !== 'stream id') return
-  newForm.value = { x, y: 0, width: 1920, height: 1920, streaming_channel_id: Number(src.id), window_mode: 1 }
-  await addWindow()
+  const snapshot = cloneValue(state.value)
+  const tempId = `pending-${Date.now()}`
+  const isStream = src.signalMode === 'stream id'
+  state.value.windows = [
+    ...(state.value.windows || []),
+    {
+      id: tempId,
+      x,
+      y: 0,
+      width: 1920,
+      height: 1920,
+      window_mode: 1,
+      sub_windows: [{
+        id: 1,
+        signalMode: src.signalMode,
+        streamingChannelID: isStream ? String(src.id) : '',
+        videoInputChannelID: isStream ? '' : String(src.id),
+      }],
+    },
+  ]
+  cache.set('decoder:state', state.value)
+  try {
+    const res = await api<{ id: string }>('/api/decoder/windows', {
+      method: 'POST',
+      body: JSON.stringify({
+        x,
+        y: 0,
+        width: 1920,
+        height: 1920,
+        signal_mode: src.signalMode,
+        streaming_channel_id: isStream ? Number(src.id) : 0,
+        video_input_channel_id: isStream ? 0 : Number(src.id),
+        window_mode: 1,
+      }),
+    })
+    const tmp = (state.value.windows || []).find((w: any) => w.id === tempId)
+    if (tmp) tmp.id = res.id
+    toast.success(`Opened ${src.name} in window ${res.id}`)
+    await load(true)
+  } catch (e: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
+    toast.error(e.message)
+  }
 }
 
 async function removeWindow(id: string) {
@@ -806,21 +858,23 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Interactive Drag-and-Drop Visual Canvas -->
-    <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-      <div class="text-xs text-slate-400 mb-2 flex justify-between">
-        <span>HDMI 1 (x: 0–1920)</span>
-        <span>Drop a signal source below onto any cell or empty space</span>
-        <span>HDMI 3 (x: 1920–3840)</span>
-      </div>
-      <div
-        ref="canvasRef"
-        @click="onClickEmptyCanvas"
-        @dragover.prevent
-        @drop="onDropOnCanvas"
-        class="relative w-full min-h-[340px] bg-slate-950 border border-slate-800 rounded-lg overflow-hidden select-none"
-        :style="{ aspectRatio: `${wallWidth} / ${wallHeight}` }"
-      >
+    <!-- Unified Side-by-Side Video Wall Canvas & Draggable Signal Sources -->
+    <div class="rounded-2xl border border-slate-800/90 bg-slate-900/70 backdrop-blur-sm shadow-xl overflow-hidden flex flex-col lg:flex-row">
+      <!-- Left Stage: Interactive Wall Canvas -->
+      <div class="flex-1 min-w-0 p-4 lg:p-5 flex flex-col gap-3">
+        <div class="text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 rounded-md bg-slate-800/70 px-2 py-0.5 font-mono text-[11px] text-slate-300">HDMI 1 (x: 0–1920)</span>
+          <span class="text-slate-400">Drag a source onto any cell or empty space</span>
+          <span class="inline-flex items-center gap-1.5 rounded-md bg-slate-800/70 px-2 py-0.5 font-mono text-[11px] text-slate-300">HDMI 3 (x: 1920–3840)</span>
+        </div>
+        <div
+          ref="canvasRef"
+          @click="onClickEmptyCanvas"
+          @dragover.prevent
+          @drop="onDropOnCanvas"
+          class="relative w-full min-h-[340px] bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden select-none shadow-inner"
+          :style="{ aspectRatio: `${wallWidth} / ${wallHeight}` }"
+        >
         <!-- Magnetic Snap Guides -->
         <div v-if="snapGuide.x !== null" class="absolute inset-y-0 w-px bg-emerald-400/80 z-50 pointer-events-none" :style="{ left: `${(snapGuide.x / wallWidth) * 100}%` }" />
         <div v-if="snapGuide.y !== null" class="absolute inset-x-0 h-px bg-emerald-400/80 z-50 pointer-events-none" :style="{ top: `${(snapGuide.y / wallHeight) * 100}%` }" />
@@ -923,57 +977,70 @@ onUnmounted(() => {
             title="Drag to resize"
           />
         </div>
-      </div>
-    </div>
+        </div>
 
-    <!-- Click-Empty-Space Quick Grid Builder -->
-    <div v-if="clickedEmpty" class="rounded-xl border border-indigo-500/50 bg-indigo-950/30 p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
-      <div>
-        <div class="font-semibold text-white">Configure Grid on {{ clickedEmpty.outputName }} ({{ clickedEmpty.x }}, {{ clickedEmpty.y }} • {{ clickedEmpty.width }}×{{ clickedEmpty.height }})</div>
-        <div class="text-slate-400 mt-0.5">Pick a split layout to open immediately on this output</div>
+        <!-- Click-Empty-Space Quick Grid Builder -->
+        <div v-if="clickedEmpty" class="rounded-xl border border-indigo-500/40 bg-indigo-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <div class="font-semibold text-white">Configure Grid on {{ clickedEmpty.outputName }} ({{ clickedEmpty.x }}, {{ clickedEmpty.y }} • {{ clickedEmpty.width }}×{{ clickedEmpty.height }})</div>
+            <div class="text-slate-400 mt-0.5">Pick a split layout to open immediately on this output</div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select v-model.number="newForm.streaming_channel_id" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
+              <option v-for="src in (state.sources || []).filter((s: any) => s.signalMode === 'stream id')" :key="src.id" :value="Number(src.id)">
+                [{{ src.group }}] {{ src.name }}
+              </option>
+            </select>
+            <button @click="createGridInRegion(1)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">1×1 Full</button>
+            <button @click="createGridInRegion(4)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">2×2 Quad</button>
+            <button @click="createGridInRegion(9)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">3×3 Grid</button>
+            <button @click="createGridInRegion(16)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">4×4 Grid</button>
+            <button @click="clickedEmpty = null" class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:bg-slate-800 transition-colors">Cancel</button>
+          </div>
+        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <select v-model.number="newForm.streaming_channel_id" class="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
-          <option v-for="src in (state.sources || []).filter((s: any) => s.signalMode === 'stream id')" :key="src.id" :value="Number(src.id)">
-            [{{ src.group }}] {{ src.name }}
-          </option>
-        </select>
-        <button @click="createGridInRegion(1)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">1×1 Full</button>
-        <button @click="createGridInRegion(4)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">2×2 Quad</button>
-        <button @click="createGridInRegion(9)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">3×3 Grid</button>
-        <button @click="createGridInRegion(16)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">4×4 Grid</button>
-        <button @click="clickedEmpty = null" class="rounded border border-slate-700 px-2.5 py-1.5 text-slate-300">Cancel</button>
-      </div>
-    </div>
 
-    <!-- Available Signal Sources (Draggable!) -->
-    <div class="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
-      <div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
-        <span class="text-sm font-semibold text-white">Draggable Signal Sources ({{ visibleSources.length }})</span>
-        <span class="text-xs text-slate-400">Drag any source onto a cell or empty wall area</span>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 p-3 max-h-72 overflow-y-auto">
-        <div
-          v-for="src in visibleSources"
-          :key="`${src.signalMode}:${src.id}`"
-          draggable="true"
-          @dragstart="onDragSource($event, src)"
-          class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 hover:border-indigo-500/50 px-3 py-2 text-xs cursor-grab active:cursor-grabbing"
-        >
-          <div class="flex items-center gap-2 min-w-0">
-            <GripVertical class="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <div class="min-w-0">
-              <div class="font-medium text-white truncate">{{ src.name }}</div>
-              <div class="text-[11px] text-slate-500 truncate">{{ src.group }} • ID {{ src.id }}</div>
+      <!-- Connected Right Dock: Draggable Signal Sources -->
+      <div class="w-full lg:w-80 xl:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-800/90 bg-slate-950/55 flex flex-col">
+        <div class="px-4 py-3 border-b border-slate-800/80 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-semibold text-white tracking-tight">Signal Sources</span>
+            <span class="rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+              {{ filteredSources.length }}
+            </span>
+          </div>
+          <div class="relative">
+            <Search class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              v-model="sourceSearch"
+              type="text"
+              placeholder="Filter sources..."
+              class="w-full rounded-lg border border-slate-800 bg-slate-900/90 pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500/60 transition-colors"
+            />
+          </div>
+        </div>
+        <div class="p-2.5 space-y-1.5 max-h-80 lg:max-h-[540px] overflow-y-auto">
+          <div
+            v-for="src in filteredSources"
+            :key="`${src.signalMode}:${src.id}`"
+            draggable="true"
+            @dragstart="onDragSource($event, src)"
+            class="group flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/70 hover:bg-slate-800/80 hover:border-indigo-500/50 px-2.5 py-2 text-xs cursor-grab active:cursor-grabbing transition-all"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <GripVertical class="w-3.5 h-3.5 text-slate-600 group-hover:text-indigo-400 shrink-0 transition-colors" />
+              <div class="min-w-0">
+                <div class="font-medium text-slate-100 truncate">{{ src.name }}</div>
+                <div class="text-[10px] text-slate-500 truncate">{{ src.group }} • ID {{ src.id }}</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button @click="quickOpenSource(src, 0)" class="rounded-md bg-slate-800/90 hover:bg-indigo-600 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white transition-colors">HDMI 1</button>
+              <button @click="quickOpenSource(src, 1920)" class="rounded-md bg-slate-800/90 hover:bg-indigo-600 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white transition-colors">HDMI 3</button>
             </div>
           </div>
-          <div v-if="src.signalMode === 'stream id'" class="flex items-center gap-1 shrink-0">
-            <button @click="quickOpenSource(src, 0)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 1</button>
-            <button @click="quickOpenSource(src, 1920)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 3</button>
-          </div>
-          <div v-else class="flex items-center gap-1 shrink-0">
-            <button @click="newForm = { x: 0, y: 0, width: 1920, height: 1920, streaming_channel_id: 0, window_mode: 1 }; api('/api/decoder/windows', { method: 'POST', body: JSON.stringify({ x: 0, y: 0, width: 1920, height: 1920, signal_mode: 'video input', video_input_channel_id: Number(src.id) }) }).then(load)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 1</button>
-            <button @click="api('/api/decoder/windows', { method: 'POST', body: JSON.stringify({ x: 1920, y: 0, width: 1920, height: 1920, signal_mode: 'video input', video_input_channel_id: Number(src.id) }) }).then(load)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 3</button>
+          <div v-if="!filteredSources.length" class="py-8 text-center text-xs text-slate-500">
+            No sources match "{{ sourceSearch }}"
           </div>
         </div>
       </div>
