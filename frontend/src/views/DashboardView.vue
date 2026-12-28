@@ -52,6 +52,7 @@ onMounted(() => {
   ws.onmessage = (msg) => {
     try {
       const ev = JSON.parse(msg.data)
+      if (ev.event_type === 'tower_light.state') return
       events.value.unshift(ev)
       if (events.value.length > 60) events.value.pop()
     } catch {

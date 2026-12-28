@@ -14,6 +14,7 @@ from .services.event_bus import event_bus
 from .services.proxmox_poller import proxmox_poller
 from .services.rule_engine import rule_engine
 from .services.stream_manager import stream_manager
+from .services.tower_light import tower_light_monitor
 
 
 @asynccontextmanager
@@ -34,9 +35,11 @@ async def lifespan(app: FastAPI):
     await adm_cid_server.start()
     doorbell_service.start(asyncio.get_running_loop())
     await proxmox_poller.start()
+    await tower_light_monitor.start()
     try:
         yield
     finally:
+        await tower_light_monitor.stop()
         await proxmox_poller.stop()
         doorbell_service.stop()
         await adm_cid_server.stop()

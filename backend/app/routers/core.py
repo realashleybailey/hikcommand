@@ -20,6 +20,7 @@ from ..services.event_bus import event_bus
 from ..services.preview_hub import preview_hub
 from ..services.proxmox_poller import proxmox_poller
 from ..services.stream_manager import stream_manager
+from ..services.tower_light import tower_light_monitor
 
 router = APIRouter(prefix="/api", tags=["HikCommand"])
 
@@ -704,43 +705,17 @@ class TowerLightControlBody(BaseModel):
     action: str = "toggle"  # turn_on | turn_off | toggle | press
 
 
-def _tower_light_url(session: Session) -> str:
-    row = session.get(IntegrationSetting, "tower_light")
-    cfg = json.loads(row.value_json) if row else {}
-    return (cfg.get("url") or "http://192.168.0.4").rstrip("/")
-
-
 @router.get("/tower-light/state")
-async def get_tower_light_state(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
-    base = _tower_light_url(session)
-    parts = ["Red", "Amber", "Green", "Buzzer"]
-    try:
-        async with httpx.AsyncClient(timeout=2.5) as client:
-            resps = await asyncio.gather(*(client.get(f"{base}/switch/{p}") for p in parts))
-        states = {}
-        for p, r in zip(parts, resps):
-            if r.status_code == 200:
-                states[p.lower()] = bool(r.json().get("value", False))
-            else:
-                states[p.lower()] = False
-        return {"online": True, "url": base, **states}
-    except Exception as exc:
-        return {"online": False, "url": base, "error": str(exc), "red": False, "amber": False, "green": False, "buzzer": False}
+async def get_tower_light_state(user: User = Depends(get_current_user)):
+    return dict(tower_light_monitor.state)
 
 
 @router.post("/tower-light/control")
-async def control_tower_light(body: TowerLightControlBody, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
-    base = _tower_light_url(session)
-    if body.kind == "button":
-        endpoint = f"{base}/button/{quote(body.target)}/press"
-    else:
-        act = body.action if body.action in ("turn_on", "turn_off", "toggle") else "toggle"
-        endpoint = f"{base}/switch/{quote(body.target)}/{act}"
-    async with httpx.AsyncClient(timeout=3.5) as client:
-        resp = await client.post(endpoint)
-        if resp.status_code >= 400:
-            raise HTTPException(status_code=502, detail=f"Tower light HTTP {resp.status_code}")
-    return await get_tower_light_state(user=user, session=session)
+async def control_tower_light(body: TowerLightControlBody, user: User = Depends(get_current_user)):
+    try:
+        return await tower_light_monitor.control(body.kind, body.target, body.action)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @router.get("/zones")

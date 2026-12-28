@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import { RefreshCw, Sparkles, VolumeX } from 'lucide-vue-next'
 import BaseModal from './BaseModal.vue'
 import TowerLightGraphic, { type TowerSegment } from './TowerLightGraphic.vue'
@@ -20,6 +20,28 @@ const state = ref({
   buzzer: false,
 })
 const loading = ref(false)
+let ws: WebSocket | null = null
+
+function connectWs() {
+  if (ws) return
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  ws = new WebSocket(`${proto}//${location.host}/api/ws/events`)
+  ws.onmessage = (msg) => {
+    try {
+      const ev = JSON.parse(msg.data)
+      if (ev.event_type === 'tower_light.state' && ev.payload) {
+        state.value = ev.payload
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function disconnectWs() {
+  ws?.close()
+  ws = null
+}
 
 async function refresh() {
   loading.value = true
@@ -35,9 +57,16 @@ async function refresh() {
 watch(
   () => props.open,
   (val) => {
-    if (val) refresh()
+    if (val) {
+      refresh()
+      connectWs()
+    } else {
+      disconnectWs()
+    }
   },
 )
+
+onUnmounted(disconnectWs)
 
 async function toggleSegment(seg: TowerSegment) {
   const snapshot = cloneValue(state.value)

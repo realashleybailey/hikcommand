@@ -59,6 +59,16 @@ class EventBus:
             asyncio.create_task(self._safe_call(fn, event_dict))
         return event_dict
 
+    async def broadcast_ephemeral(self, payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for ws in list(self._ws_clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._ws_clients.discard(ws)
+
     async def _safe_call(self, fn, event_dict: dict[str, Any]) -> None:
         try:
             await fn(event_dict)
