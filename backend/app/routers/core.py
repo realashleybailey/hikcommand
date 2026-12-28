@@ -262,6 +262,53 @@ def get_announce_history(user: User = Depends(get_current_user)):
     return list(announcer.history)
 
 
+@router.get("/announce/outputs")
+async def get_announce_outputs(user: User = Depends(get_current_user)):
+    windows, audio, video_outs = await asyncio.gather(
+        decoder_client.get_windows(),
+        decoder_client.get_audio_outputs(),
+        decoder_client.get_video_outputs(),
+    )
+    announce_win_ids = {
+        w.get("id") for w in windows if any(str(sw.get("streamingChannelID")) == "39" for sw in w.get("sub_windows", []))
+    }
+    mapped_hdmi_ports = {o["portID"] for o in video_outs if o.get("mapped") and o.get("portType") == "HDMI"}
+    out = []
+    for idx, a in enumerate(audio, start=1):
+        out.append({
+            "id": a["id"],
+            "name": f"HDMI {idx}",
+            "mapped_on_wall": idx in mapped_hdmi_ports,
+            "enabled": bool(a.get("enabled") and a.get("windowID") in announce_win_ids),
+        })
+    return out
+
+
+@router.put("/announce/outputs/{channel_id}")
+async def set_announce_output(channel_id: str, body: dict[str, bool], user: User = Depends(get_current_user)):
+    enable = bool(body.get("enabled", False))
+    windows, audio = await asyncio.gather(decoder_client.get_windows(), decoder_client.get_audio_outputs())
+    announce_win = next(
+        (w for w in windows if any(str(sw.get("streamingChannelID")) == "39" for sw in w.get("sub_windows", []))),
+        None,
+    )
+    if enable:
+        if not announce_win:
+            video_outs = await decoder_client.get_video_outputs()
+            mapped_hdmi = next((o for o in video_outs if o.get("mapped") and o.get("portType") == "HDMI"), None)
+            x = mapped_hdmi["x"] if mapped_hdmi else 0
+            y = mapped_hdmi["y"] if mapped_hdmi else 0
+            win_id = await decoder_client.create_window(x, y, 288, 288, streaming_channel_id=39)
+        else:
+            win_id = str(announce_win["id"])
+        await decoder_client.set_audio_output(channel_id, True, 1, win_id, 1)
+    else:
+        cur = next((a for a in audio if a.get("id") == channel_id), None)
+        win_id = str(cur.get("windowID", "0")) if cur else "0"
+        await decoder_client.set_audio_output(channel_id, False, 1, win_id, 1)
+    return {"ok": True}
+
+
 # --- Automations / Rules ---
 
 class RuleBody(BaseModel):

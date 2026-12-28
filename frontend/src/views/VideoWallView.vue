@@ -52,6 +52,14 @@ const sourceMap = computed(() => {
   return m
 })
 
+const visibleWindows = computed(() =>
+  (state.value.windows || []).filter((w: any) => !(w.sub_windows || []).some((s: any) => String(s.streamingChannelID) === '39')),
+)
+
+const visibleSources = computed(() =>
+  (state.value.sources || []).filter((s: any) => !(s.signalMode === 'stream id' && String(s.id) === '39')),
+)
+
 const selectedWindow = computed(() => (state.value.windows || []).find((w: any) => w.id === selectedWinId.value) || null)
 
 const activeFeedTargets = computed(() => {
@@ -684,7 +692,7 @@ onUnmounted(() => {
           <span class="text-[10px] font-mono text-slate-600">{{ out.name }}</span>
         </div>
         <div
-          v-for="w in state.windows"
+          v-for="w in visibleWindows"
           :key="w.id"
           class="absolute rounded overflow-hidden border transition-colors"
           :class="selectedWinId === w.id ? 'border-indigo-400 ring-1 ring-indigo-400/50' : 'border-slate-600/80'"
@@ -794,12 +802,12 @@ onUnmounted(() => {
     <!-- Available Signal Sources (Draggable!) -->
     <div class="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
       <div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
-        <span class="text-sm font-semibold text-white">Draggable Signal Sources ({{ state.sources?.length || 0 }})</span>
+        <span class="text-sm font-semibold text-white">Draggable Signal Sources ({{ visibleSources.length }})</span>
         <span class="text-xs text-slate-400">Drag any source onto a cell or empty wall area</span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 p-3 max-h-72 overflow-y-auto">
         <div
-          v-for="src in state.sources"
+          v-for="src in visibleSources"
           :key="`${src.signalMode}:${src.id}`"
           draggable="true"
           @dragstart="onDragSource($event, src)"
