@@ -862,11 +862,6 @@ onUnmounted(() => {
     <div class="rounded-2xl border border-slate-800/90 bg-slate-900/70 backdrop-blur-sm shadow-xl overflow-hidden flex flex-col lg:flex-row lg:h-[calc(100vh-10.5rem)] lg:min-h-[440px] lg:max-h-[780px]">
       <!-- Left Stage: Interactive Wall Canvas -->
       <div class="flex-1 min-w-0 min-h-0 p-3.5 lg:p-4 flex flex-col gap-2.5">
-        <div class="text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <span class="inline-flex items-center gap-1.5 rounded-md bg-slate-800/70 px-2 py-0.5 font-mono text-[11px] text-slate-300">HDMI 1 (x: 0–1920)</span>
-          <span class="text-slate-400">Drag a source onto any cell or empty space</span>
-          <span class="inline-flex items-center gap-1.5 rounded-md bg-slate-800/70 px-2 py-0.5 font-mono text-[11px] text-slate-300">HDMI 3 (x: 1920–3840)</span>
-        </div>
         <div class="flex-1 min-h-0 flex items-center justify-center">
           <div
             ref="canvasRef"
