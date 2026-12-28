@@ -168,13 +168,13 @@ async function handleLogout() {
       </router-view>
     </main>
 
-    <!-- Floating Bottom-Corner Mini Tower Light (shown when enabled) -->
+    <!-- Floating Bottom-Corner Mini Tower Light (sitting flush on bottom edge) -->
     <Transition name="modal">
       <button
         v-if="towerState.enabled"
         @click="showTowerModal = true"
-        class="fixed bottom-5 right-5 z-40 group flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/85 hover:bg-slate-900 hover:border-white/25 backdrop-blur-xl px-3.5 py-3 shadow-2xl shadow-black/60 transition-all hover:scale-105 active:scale-95"
-        title="Rack Tower Light — click to test or control"
+        class="fixed bottom-0 right-5 z-40 cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95 focus:outline-none drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]"
+        :title="`Rack Tower Light (${towerState.online ? 'Online' : 'Offline'}) — click to test or control`"
       >
         <TowerLightGraphic
           mini
@@ -184,10 +184,6 @@ async function handleLogout() {
           :green="towerState.green"
           :buzzer="towerState.buzzer"
         />
-        <span class="flex items-center gap-1 text-[10px] font-medium text-slate-400">
-          <span class="h-1.5 w-1.5 rounded-full" :class="towerState.online ? 'bg-emerald-400' : 'bg-rose-500'" />
-          Tower
-        </span>
       </button>
     </Transition>
 
