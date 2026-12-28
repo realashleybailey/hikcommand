@@ -262,6 +262,33 @@ def get_announce_history(user: User = Depends(get_current_user)):
     return list(announcer.history)
 
 
+@router.get("/announce/mixer")
+def get_announce_mixer(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(IntegrationSetting, "announcer")
+    cfg = json.loads(row.value_json) if row else {}
+    return {
+        "bg_stream_slug": cfg.get("bg_stream_slug", ""),
+        "bg_volume": cfg.get("bg_volume", 0.35),
+        "duck_volume": cfg.get("duck_volume", 0.08),
+    }
+
+
+@router.put("/announce/mixer")
+def update_announce_mixer(body: dict[str, Any], user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(IntegrationSetting, "announcer")
+    cfg = json.loads(row.value_json) if row else {}
+    cfg["bg_stream_slug"] = str(body.get("bg_stream_slug", ""))
+    cfg["bg_volume"] = float(body.get("bg_volume", 0.35))
+    cfg["duck_volume"] = float(body.get("duck_volume", 0.08))
+    if not row:
+        row = IntegrationSetting(key="announcer")
+    row.value_json = json.dumps(cfg)
+    session.add(row)
+    session.commit()
+    announcer.configure_mixer(cfg["bg_stream_slug"], cfg["bg_volume"], cfg["duck_volume"])
+    return {"ok": True}
+
+
 @router.get("/announce/outputs")
 async def get_announce_outputs(user: User = Depends(get_current_user)):
     windows, audio, video_outs = await asyncio.gather(

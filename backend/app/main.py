@@ -18,7 +18,16 @@ from .services.stream_manager import stream_manager
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import json
+    from sqlmodel import Session
+    from .db import engine
+    from .models import IntegrationSetting
     init_db()
+    with Session(engine) as session:
+        row = session.get(IntegrationSetting, "announcer")
+        if row:
+            cfg = json.loads(row.value_json)
+            announcer.configure_mixer(cfg.get("bg_stream_slug", ""), cfg.get("bg_volume", 0.35), cfg.get("duck_volume", 0.08))
     event_bus.subscribe(rule_engine.handle_event)
     announcer.start()
     await stream_manager.start()
