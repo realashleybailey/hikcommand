@@ -343,6 +343,46 @@ async def load_decoder_scene(scene_id: int, user: User = Depends(get_current_use
     return {"ok": True}
 
 
+class DecoderStreamBody(BaseModel):
+    name: str
+    url: str
+    group: str = "NVR"
+
+
+@router.get("/decoder/streams")
+async def list_decoder_streams(force: bool = False, user: User = Depends(get_current_user)):
+    if force:
+        decoder_client._sources_cache = []
+        decoder_client._sources_cached_at = 0.0
+    sources = await decoder_client.get_signal_sources()
+    return [s for s in sources if s.get("signalMode") == "stream id" and str(s.get("id")) != "39"]
+
+
+@router.post("/decoder/streams")
+async def create_decoder_stream(body: DecoderStreamBody, user: User = Depends(get_current_user)):
+    await decoder_client.upsert_streaming_channel(body.name, body.url, group=body.group)
+    _invalidate_decoder_cache()
+    return {"ok": True}
+
+
+@router.put("/decoder/streams/{channel_id}")
+async def update_decoder_stream(channel_id: str, body: DecoderStreamBody, user: User = Depends(get_current_user)):
+    if str(channel_id) == "39":
+        raise HTTPException(status_code=400, detail="Announce channel is managed internally")
+    await decoder_client.upsert_streaming_channel(body.name, body.url, channel_id=channel_id, group=body.group)
+    _invalidate_decoder_cache()
+    return {"ok": True}
+
+
+@router.delete("/decoder/streams/{channel_id}")
+async def delete_decoder_stream(channel_id: str, user: User = Depends(get_current_user)):
+    if str(channel_id) == "39":
+        raise HTTPException(status_code=400, detail="Announce channel is managed internally")
+    await decoder_client.delete_streaming_channel(channel_id)
+    _invalidate_decoder_cache()
+    return {"ok": True}
+
+
 @router.post("/decoder/sync-streams")
 async def sync_streams_to_decoder(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
     import os
