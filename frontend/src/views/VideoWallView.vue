@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { Grid, Layers, Plus, RefreshCw, Save, Trash2, Volume2, VolumeX } from 'lucide-vue-next'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { Grid, GripVertical, Layers, Plus, RefreshCw, Save, Trash2, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
 
 const state = ref<any>({ online: false, windows: [], statuses: {}, audio_outputs: [], sources: [], scenes: [] })
@@ -10,8 +10,22 @@ const selectedScene = ref<number>(1)
 const msg = ref('')
 const errMsg = ref('')
 
+const canvasRef = ref<HTMLElement | null>(null)
+const dragOverTarget = ref<string | null>(null)
 const editForm = ref<any>(null)
 const newForm = ref({ x: 0, y: 0, width: 1920, height: 1920, streaming_channel_id: 1, window_mode: 1 })
+
+// Pointer move / resize state
+const interaction = ref<{
+  mode: 'move' | 'resize'
+  win: any
+  startX: number
+  startY: number
+  origX: number
+  origY: number
+  origW: number
+  origH: number
+} | null>(null)
 
 const sourceMap = computed(() => {
   const m: Record<string, any> = {}
@@ -141,6 +155,140 @@ async function applyWindowEdit() {
   }
 }
 
+// --- Drag & Drop: Sources onto Sub-windows or Empty Canvas ---
+function onDragSource(e: DragEvent, src: any) {
+  if (!e.dataTransfer) return
+  e.dataTransfer.effectAllowed = 'copy'
+  e.dataTransfer.setData('application/hik-source', JSON.stringify(src))
+}
+
+function onDragSubWindow(e: DragEvent, w: any, idx: number) {
+  if (!e.dataTransfer) return
+  const sw = (w.sub_windows || []).find((s: any) => Number(s.id) === idx)
+  if (!sw) return
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('application/hik-sub', JSON.stringify({ winId: w.id, subId: idx, sw }))
+}
+
+async function onDropOnCell(e: DragEvent, w: any, idx: number) {
+  e.preventDefault()
+  e.stopPropagation()
+  dragOverTarget.value = null
+  errMsg.value = ''
+  const rawSrc = e.dataTransfer?.getData('application/hik-source')
+  const rawSub = e.dataTransfer?.getData('application/hik-sub')
+
+  selectWindow(w, idx)
+  if (!editForm.value) return
+
+  if (rawSrc) {
+    const src = JSON.parse(rawSrc)
+    setSubSource(idx - 1, `${src.signalMode}:${src.id}`)
+    await applyWindowEdit()
+    msg.value = `Assigned ${src.name} to Win ${w.id} #${idx}`
+  } else if (rawSub) {
+    const { sw } = JSON.parse(rawSub)
+    const val = sw.signalMode === 'video input' ? `video input:${sw.videoInputChannelID}` : `stream id:${sw.streamingChannelID}`
+    if (val) {
+      setSubSource(idx - 1, val)
+      await applyWindowEdit()
+      msg.value = `Copied feed to Win ${w.id} #${idx}`
+    }
+  }
+}
+
+async function onDropOnCanvas(e: DragEvent) {
+  e.preventDefault()
+  dragOverTarget.value = null
+  const rawSrc = e.dataTransfer?.getData('application/hik-source')
+  if (!rawSrc || !canvasRef.value) return
+  const src = JSON.parse(rawSrc)
+  if (src.signalMode !== 'stream id') {
+    errMsg.value = 'Local physical inputs must be assigned to an existing window cell.'
+    return
+  }
+  const rect = canvasRef.value.getBoundingClientRect()
+  const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+  const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
+  const snapX = Math.round((relX * 3840) / 20) * 20
+  const snapY = Math.round((relY * 1920) / 20) * 20
+  const x = Math.min(3840 - 960, Math.max(0, snapX))
+  const y = Math.min(1920 - 960, Math.max(0, snapY))
+
+  try {
+    const res = await api<{ id: string }>('/api/decoder/windows', {
+      method: 'POST',
+      body: JSON.stringify({ x, y, width: 960, height: 960, streaming_channel_id: Number(src.id), window_mode: 1 }),
+    })
+    msg.value = `Opened ${src.name} in new window ${res.id}`
+    await load()
+  } catch (err: any) {
+    errMsg.value = err.message
+  }
+}
+
+// --- Pointer Drag-to-Move & Resize ---
+function startMove(e: MouseEvent, w: any) {
+  if (e.button !== 0) return
+  selectWindow(w, selectedSubId.value)
+  interaction.value = {
+    mode: 'move',
+    win: w,
+    startX: e.clientX,
+    startY: e.clientY,
+    origX: Number(w.x),
+    origY: Number(w.y),
+    origW: Number(w.width),
+    origH: Number(w.height),
+  }
+}
+
+function startResize(e: MouseEvent, w: any) {
+  if (e.button !== 0) return
+  selectWindow(w, selectedSubId.value)
+  interaction.value = {
+    mode: 'resize',
+    win: w,
+    startX: e.clientX,
+    startY: e.clientY,
+    origX: Number(w.x),
+    origY: Number(w.y),
+    origW: Number(w.width),
+    origH: Number(w.height),
+  }
+}
+
+function onPointerMove(e: MouseEvent) {
+  if (!interaction.value || !canvasRef.value) return
+  const rect = canvasRef.value.getBoundingClientRect()
+  const dx = ((e.clientX - interaction.value.startX) / rect.width) * 3840
+  const dy = ((e.clientY - interaction.value.startY) / rect.height) * 1920
+  const w = interaction.value.win
+
+  if (interaction.value.mode === 'move') {
+    w.x = Math.max(0, Math.min(3840 - w.width, Math.round((interaction.value.origX + dx) / 20) * 20))
+    w.y = Math.max(0, Math.min(1920 - w.height, Math.round((interaction.value.origY + dy) / 20) * 20))
+  } else {
+    w.width = Math.max(288, Math.min(3840 - w.x, Math.round((interaction.value.origW + dx) / 20) * 20))
+    w.height = Math.max(288, Math.min(1920 - w.y, Math.round((interaction.value.origH + dy) / 20) * 20))
+  }
+  if (editForm.value && editForm.value.id === w.id) {
+    editForm.value.x = w.x
+    editForm.value.y = w.y
+    editForm.value.width = w.width
+    editForm.value.height = w.height
+  }
+}
+
+async function onPointerUp() {
+  if (!interaction.value) return
+  const cur = interaction.value
+  interaction.value = null
+  if (cur.win.x !== cur.origX || cur.win.y !== cur.origY || cur.win.width !== cur.origW || cur.win.height !== cur.origH) {
+    await applyWindowEdit()
+  }
+}
+
 async function addWindow() {
   errMsg.value = ''
   try {
@@ -183,7 +331,7 @@ async function bindAudioToSelected(out: any, enable: boolean) {
         sub_win_id: enable ? sub : Number(out.subWinID || sub),
       }),
     })
-    msg.value = enable ? `Bound ${out.channelName} to Win ${wid} Sub ${sub}` : `Muted ${out.channelName}`
+    msg.value = enable ? `Bound ${out.channelName} to Win ${wid} Sub #${sub}` : `Muted ${out.channelName}`
     await load()
   } catch (e: any) {
     errMsg.value = e.message
@@ -201,7 +349,16 @@ async function loadScene() {
   await load()
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('mousemove', onPointerMove)
+  window.addEventListener('mouseup', onPointerUp)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mousemove', onPointerMove)
+  window.removeEventListener('mouseup', onPointerUp)
+})
 </script>
 
 <template>
@@ -209,7 +366,7 @@ onMounted(load)
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <h1 class="text-2xl font-semibold text-white">Video Wall Studio</h1>
-        <p class="text-sm text-slate-400">Interactive window splits, signal sources, HDMI audio routing &amp; scenes</p>
+        <p class="text-sm text-slate-400">Drag feeds onto cells, drag window headers to move, drag bottom-right corner to resize</p>
       </div>
       <div class="flex items-center gap-2">
         <select v-model.number="selectedScene" class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200">
@@ -232,14 +389,19 @@ onMounted(load)
     <div v-if="msg" class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">{{ msg }}</div>
     <div v-if="errMsg" class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{{ errMsg }}</div>
 
-    <!-- Visual Canvas (3840 x 1920) with Sub-Window Splits -->
+    <!-- Interactive Drag-and-Drop Visual Canvas (3840 x 1920) -->
     <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
       <div class="text-xs text-slate-400 mb-2 flex justify-between">
-        <span>HDMI 1 (x: 0–1920, y: 0–1920)</span>
-        <span>Click any window or split cell to configure • Layer order preserved</span>
-        <span>HDMI 3 (x: 1920–3840, y: 0–1920)</span>
+        <span>HDMI 1 (x: 0–1920)</span>
+        <span>Drop a signal source below onto any cell or empty space</span>
+        <span>HDMI 3 (x: 1920–3840)</span>
       </div>
-      <div class="relative w-full aspect-[2/1] bg-slate-950 border border-slate-800 rounded-lg overflow-hidden">
+      <div
+        ref="canvasRef"
+        @dragover.prevent
+        @drop="onDropOnCanvas"
+        class="relative w-full aspect-[2/1] bg-slate-950 border border-slate-800 rounded-lg overflow-hidden select-none"
+      >
         <div class="absolute inset-y-0 left-1/2 w-px bg-slate-700/70 z-0" />
         <div
           v-for="w in state.windows"
@@ -254,17 +416,18 @@ onMounted(load)
             zIndex: (w.layer_idx || 1) % 100,
           }"
         >
-          <!-- Window Header Bar -->
+          <!-- Draggable Window Header Bar -->
           <div
-            @click="selectWindow(w, 1)"
-            class="h-6 bg-slate-900/95 border-b border-slate-700/80 px-2 flex items-center justify-between text-[11px] cursor-pointer"
+            @mousedown="startMove($event, w)"
+            class="h-6 bg-slate-900/95 border-b border-slate-700/80 px-2 flex items-center justify-between text-[11px] cursor-grab active:cursor-grabbing"
           >
             <span class="font-medium text-indigo-200 truncate">Win {{ w.id }} ({{ gridCols(w.window_mode) }}×{{ gridCols(w.window_mode) }})</span>
             <button @click.stop="removeWindow(w.id)" class="text-rose-400 hover:text-rose-300" title="Close window">
               <Trash2 class="w-3 h-3" />
             </button>
           </div>
-          <!-- Sub-window Grid -->
+
+          <!-- Sub-window Grid (Drop Targets + Draggable) -->
           <div
             class="grid h-[calc(100%-1.5rem)] bg-slate-900/75"
             :style="{ gridTemplateColumns: `repeat(${gridCols(w.window_mode)}, minmax(0, 1fr))` }"
@@ -272,23 +435,23 @@ onMounted(load)
             <div
               v-for="idx in w.window_mode"
               :key="idx"
+              draggable="true"
+              @dragstart="onDragSubWindow($event, w, idx)"
+              @dragover.prevent="dragOverTarget = `${w.id}:${idx}`"
+              @dragleave="dragOverTarget = null"
+              @drop="onDropOnCell($event, w, idx)"
               @click="selectWindow(w, idx)"
               class="border border-slate-800/90 p-1.5 flex flex-col justify-between cursor-pointer hover:bg-indigo-500/10 transition-colors overflow-hidden"
-              :class="selectedWinId === w.id && selectedSubId === idx ? 'bg-indigo-500/20 border-indigo-400/70' : ''"
+              :class="[
+                selectedWinId === w.id && selectedSubId === idx ? 'bg-indigo-500/20 border-indigo-400/70' : '',
+                dragOverTarget === `${w.id}:${idx}` ? 'ring-2 ring-inset ring-emerald-400 bg-emerald-500/20' : '',
+              ]"
             >
               <div class="flex items-center justify-between gap-1 text-[10px]">
                 <span class="font-mono text-slate-400">#{{ idx }}</span>
                 <span class="flex items-center gap-1">
-                  <span
-                    v-if="boundAudioForSub(w.id, idx).length"
-                    class="px-1 rounded bg-emerald-500/20 text-emerald-300 font-medium"
-                  >
-                    AUDIO
-                  </span>
-                  <span
-                    class="h-2 w-2 rounded-full"
-                    :class="subStatus(w.id, idx)?.isLinked ? 'bg-emerald-400' : 'bg-slate-600'"
-                  />
+                  <span v-if="boundAudioForSub(w.id, idx).length" class="px-1 rounded bg-emerald-500/20 text-emerald-300 font-medium">AUDIO</span>
+                  <span class="h-2 w-2 rounded-full" :class="subStatus(w.id, idx)?.isLinked ? 'bg-emerald-400' : 'bg-slate-600'" />
                 </span>
               </div>
               <div class="text-xs font-medium text-slate-100 truncate">
@@ -298,11 +461,45 @@ onMounted(load)
                 <template v-if="subStatus(w.id, idx)?.isLinked">
                   {{ subStatus(w.id, idx).videoFPS }}fps • {{ subStatus(w.id, idx).streamRate }}kbps
                 </template>
-                <template v-else>
-                  {{ w.width }}×{{ w.height }}
-                </template>
+                <template v-else>{{ w.width }}×{{ w.height }}</template>
               </div>
             </div>
+          </div>
+
+          <!-- Bottom-right Resize Handle -->
+          <div
+            @mousedown.stop="startResize($event, w)"
+            class="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize bg-indigo-500/40 hover:bg-indigo-400 rounded-tl"
+            title="Drag to resize"
+          />
+        </div>
+      </div>
+    </div>
+
+    <!-- Available Signal Sources (Draggable!) -->
+    <div class="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
+      <div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
+        <span class="text-sm font-semibold text-white">Draggable Signal Sources ({{ state.sources?.length || 0 }})</span>
+        <span class="text-xs text-slate-400">Drag any source onto a cell or empty wall area</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 p-3 max-h-72 overflow-y-auto">
+        <div
+          v-for="src in state.sources"
+          :key="`${src.signalMode}:${src.id}`"
+          draggable="true"
+          @dragstart="onDragSource($event, src)"
+          class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 hover:border-indigo-500/50 px-3 py-2 text-xs cursor-grab active:cursor-grabbing"
+        >
+          <div class="flex items-center gap-2 min-w-0">
+            <GripVertical class="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <div class="min-w-0">
+              <div class="font-medium text-white truncate">{{ src.name }}</div>
+              <div class="text-[11px] text-slate-500 truncate">{{ src.group }} • ID {{ src.id }}</div>
+            </div>
+          </div>
+          <div v-if="src.signalMode === 'stream id'" class="flex items-center gap-1 shrink-0">
+            <button @click="quickOpenSource(src, 0)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 1</button>
+            <button @click="quickOpenSource(src, 1920)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 3</button>
           </div>
         </div>
       </div>
@@ -314,7 +511,7 @@ onMounted(load)
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-sm font-semibold text-white flex items-center gap-2">
             <Grid class="w-4 h-4 text-indigo-400" />
-            Configure Window {{ editForm.id }} (Sub-window #{{ selectedSubId }})
+            Window {{ editForm.id }} (Sub-window #{{ selectedSubId }})
           </h2>
           <div class="flex flex-wrap gap-1.5 text-[11px]">
             <button type="button" @click="snapPreset('hdmi1')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">HDMI 1 Full</button>
@@ -352,27 +549,24 @@ onMounted(load)
           </div>
         </div>
 
-        <div class="space-y-2">
-          <div class="text-xs font-medium text-slate-300">Sub-Window Signal Assignments</div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-            <div
-              v-for="idx in editForm.window_mode"
-              :key="idx"
-              class="flex items-center gap-2 rounded-lg border p-2"
-              :class="selectedSubId === idx ? 'border-indigo-500/60 bg-indigo-500/10' : 'border-slate-800 bg-slate-950/60'"
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <div
+            v-for="idx in editForm.window_mode"
+            :key="idx"
+            class="flex items-center gap-2 rounded-lg border p-2"
+            :class="selectedSubId === idx ? 'border-indigo-500/60 bg-indigo-500/10' : 'border-slate-800 bg-slate-950/60'"
+          >
+            <span class="font-mono text-slate-400 w-6">#{{ idx }}</span>
+            <select
+              :value="getSubSelectVal(editForm.sub_windows[idx - 1])"
+              @change="setSubSource(idx - 1, ($event.target as HTMLSelectElement).value)"
+              class="flex-1 min-w-0 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
             >
-              <span class="font-mono text-slate-400 w-6">#{{ idx }}</span>
-              <select
-                :value="getSubSelectVal(editForm.sub_windows[idx - 1])"
-                @change="setSubSource(idx - 1, ($event.target as HTMLSelectElement).value)"
-                class="flex-1 min-w-0 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
-              >
-                <option value="">-- Select Source --</option>
-                <option v-for="src in state.sources" :key="`${src.signalMode}:${src.id}`" :value="`${src.signalMode}:${src.id}`">
-                  [{{ src.group }}] {{ src.name }}
-                </option>
-              </select>
-            </div>
+              <option value="">-- Select Source --</option>
+              <option v-for="src in state.sources" :key="`${src.signalMode}:${src.id}`" :value="`${src.signalMode}:${src.id}`">
+                [{{ src.group }}] {{ src.name }}
+              </option>
+            </select>
           </div>
         </div>
 
@@ -383,34 +577,21 @@ onMounted(load)
         </div>
       </div>
 
-      <!-- Audio Outputs + Window List -->
       <div class="space-y-6">
         <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
           <h2 class="text-sm font-semibold text-white flex items-center gap-2">
             <Volume2 class="w-4 h-4 text-emerald-400" /> HDMI Audio Outputs
           </h2>
-          <p class="text-[11px] text-slate-400">Select any sub-window above, then bind an HDMI output to it.</p>
           <div v-for="o in state.audio_outputs" :key="o.id" class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs">
             <div>
               <div class="font-medium text-slate-200">{{ o.channelName }}</div>
-              <div class="text-[11px] text-slate-500">
-                {{ o.enabled ? `Win ${o.windowID} • Sub #${o.subWinID}` : 'Unbound' }}
-              </div>
+              <div class="text-[11px] text-slate-500">{{ o.enabled ? `Win ${o.windowID} • Sub #${o.subWinID}` : 'Unbound' }}</div>
             </div>
             <div class="flex items-center gap-1.5">
-              <button
-                @click="bindAudioToSelected(o, true)"
-                class="rounded px-2 py-1 text-[11px] font-medium bg-indigo-600/80 hover:bg-indigo-500 text-white"
-                title="Bind to selected sub-window"
-              >
+              <button @click="bindAudioToSelected(o, true)" class="rounded px-2 py-1 text-[11px] font-medium bg-indigo-600/80 hover:bg-indigo-500 text-white">
                 Bind #{{ selectedSubId }}
               </button>
-              <button
-                v-if="o.enabled"
-                @click="bindAudioToSelected(o, false)"
-                class="rounded px-2 py-1 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300"
-                title="Mute"
-              >
+              <button v-if="o.enabled" @click="bindAudioToSelected(o, false)" class="rounded px-2 py-1 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300">
                 <VolumeX class="w-3.5 h-3.5" />
               </button>
             </div>
@@ -434,27 +615,6 @@ onMounted(load)
             <Plus class="w-3.5 h-3.5" /> Open Window
           </button>
         </form>
-      </div>
-    </div>
-
-    <!-- Available Signal Sources Catalog -->
-    <div class="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
-      <div class="px-5 py-3 border-b border-slate-800 text-sm font-semibold text-white">
-        Available Decoder Signal Sources ({{ state.sources?.length || 0 }})
-      </div>
-      <div class="divide-y divide-slate-800/70 max-h-72 overflow-y-auto">
-        <div v-for="src in state.sources" :key="`${src.signalMode}:${src.id}`" class="px-5 py-2.5 flex items-center justify-between gap-4 text-xs">
-          <div class="min-w-0">
-            <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 mr-2">{{ src.group }}</span>
-            <span class="font-medium text-white">{{ src.name }}</span>
-            <span class="text-slate-500 font-mono ml-2">ID: {{ src.id }}</span>
-            <span v-if="src.url" class="text-slate-500 font-mono ml-2 truncate">{{ src.url }}</span>
-          </div>
-          <div v-if="src.signalMode === 'stream id'" class="flex items-center gap-1.5 shrink-0">
-            <button @click="quickOpenSource(src, 0)" class="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-200">Open HDMI 1</button>
-            <button @click="quickOpenSource(src, 1920)" class="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-200">Open HDMI 3</button>
-          </div>
-        </div>
       </div>
     </div>
   </div>
