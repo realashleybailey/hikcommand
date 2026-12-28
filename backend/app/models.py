@@ -57,7 +57,7 @@ class StreamConfig(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     slug: str = Field(index=True, unique=True)
     name: str
-    kind: str  # bbc_hls | rtsp_restream | pve_vitals | pve_alert | announce
+    kind: str  # bbc_hls | rtsp_restream | announce
     enabled: bool = True
     source_url: str = ""
     audio_mode: str = "none"  # none | copy | aac | pcm_mulaw

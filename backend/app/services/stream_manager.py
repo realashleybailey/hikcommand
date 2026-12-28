@@ -2,11 +2,9 @@ import asyncio
 import json
 import os
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 import httpx
-from PIL import Image, ImageDraw, ImageFont
 from sqlmodel import Session, select
 from ..config import DATA_DIR, FFMPEG_BIN, MEDIAMTX_API_URL, MEDIAMTX_RTSP_URL
 from ..db import engine
@@ -14,23 +12,6 @@ from ..models import StreamConfig
 
 RUNTIME_DIR = DATA_DIR / "streams"
 RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def _render_alert_png(path: Path, title: str, subtitle: str, accent: str) -> None:
-    img = Image.new("RGB", (920, 220), "#0f172a")
-    draw = ImageDraw.Draw(img)
-    draw.rectangle([0, 0, 14, 220], fill=accent)
-    draw.rectangle([0, 0, 919, 219], outline=accent, width=3)
-    try:
-        font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 34)
-        font_sm = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
-    except Exception:
-        font_lg = ImageFont.load_default()
-        font_sm = ImageFont.load_default()
-    draw.text((38, 42), title, fill="#f8fafc", font=font_lg)
-    draw.text((38, 108), subtitle, fill="#cbd5e1", font=font_sm)
-    draw.text((38, 165), time.strftime("HikCommand • %H:%M:%S"), fill="#64748b", font=font_sm)
-    img.save(path, format="PNG")
 
 
 class StreamWorker:
@@ -78,24 +59,6 @@ exec {FFMPEG_BIN} -hide_banner -loglevel warning -re -reconnect 1 -reconnect_str
             runner.write_text(script, encoding="utf-8")
             os.chmod(runner, 0o755)
             return ["/bin/bash", str(runner)]
-
-        if self.cfg.kind in ("pve_alert", "pve_vitals"):
-            extra = json.loads(self.cfg.extra_json or "{}")
-            png_path = RUNTIME_DIR / f"{self.cfg.slug}.png"
-            _render_alert_png(
-                png_path,
-                extra.get("title", self.cfg.name),
-                "Monitoring active — no active alert" if self.cfg.kind == "pve_alert" else "Proxmox Host Telemetry",
-                extra.get("color", "#3b82f6"),
-            )
-            return [
-                FFMPEG_BIN, "-hide_banner", "-loglevel", "warning",
-                "-loop", "1", "-re", "-r", str(self.cfg.fps), "-i", str(png_path),
-                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-                "-pix_fmt", "yuv420p", "-g", str(max(2, self.cfg.fps * 2)),
-                "-b:v", self.cfg.video_bitrate,
-                "-f", "rtsp", "-rtsp_transport", "tcp", rtsp_out,
-            ]
 
         # Generic custom RTSP / HLS / HTTP restream
         cmd = [FFMPEG_BIN, "-hide_banner", "-loglevel", "warning", "-re"]
@@ -173,9 +136,6 @@ class StreamManager:
     async def restart_stream(self, slug: str) -> None:
         self._stop_worker(slug)
         await self.sync_from_db()
-
-    def update_alert_card(self, slug: str, title: str, subtitle: str, accent: str) -> None:
-        _render_alert_png(RUNTIME_DIR / f"{slug}.png", title, subtitle, accent)
 
     async def _watchdog_loop(self) -> None:
         while self._running:

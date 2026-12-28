@@ -6,9 +6,7 @@ from sqlmodel import Session
 from ..config import SSH_KEY_PATH
 from ..db import engine
 from ..models import IntegrationSetting
-from .decoder_client import decoder_client
 from .event_bus import event_bus
-from .stream_manager import stream_manager
 
 REMOTE_PROBE_SCRIPT = r"""
 python3 - << 'PY'
@@ -165,18 +163,9 @@ class ProxmoxPoller:
             "metrics": data,
         }
 
-        # Update vitals PNG card
-        stream_manager.update_alert_card(
-            "vitals",
-            f"PROXMOX: {state}",
-            f"CPU {data.get('cpu_pct', 0)}% • RAM {data.get('ram_pct', 0)}% • Root {data.get('root_pct', 0)}%",
-            "#22c55e" if state == "OK" else ("#ef4444" if state == "CRIT" else "#f59e0b"),
-        )
-
-        # Edge-triggered alerts & auto-closing cleared popups
+        # Edge-triggered alerts & auto-clear events
         for cat, msgs in cats.items():
             if msgs:
-                stream_manager.update_alert_card(f"alert-{cat}", f"PVE {cat.upper()} ALERT", "; ".join(msgs), "#ef4444" if state == "CRIT" else "#f59e0b")
                 if cat not in self._active_cats:
                     self._active_cats.add(cat)
                     await event_bus.emit(
@@ -187,7 +176,6 @@ class ProxmoxPoller:
             else:
                 if cat in self._active_cats:
                     self._active_cats.discard(cat)
-                    await decoder_client.close_popup(f"pve_{cat}")
                     await event_bus.emit("proxmox.ok", "proxmox", f"Proxmox {cat} alert cleared", "info", {"category": cat})
 
         return self.latest
