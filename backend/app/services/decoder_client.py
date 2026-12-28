@@ -181,7 +181,7 @@ class DecoderClient:
     async def close_popup(self, key: str) -> None:
         async with self._lock:
             old = self._popup_timers.pop(key, None)
-            if old:
+            if old and old is not asyncio.current_task():
                 old.cancel()
             win_id = self._popup_windows.pop(key, None)
         if win_id:
