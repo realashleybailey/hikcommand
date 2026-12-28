@@ -2,17 +2,29 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Bell, Cpu, Radio, ShieldAlert, Volume2 } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
 
 const toast = useToastStore()
+const cache = useCacheStore()
 
 const overview = ref<any>(null)
 const events = ref<any[]>([])
 let ws: WebSocket | null = null
 
-async function load() {
-  overview.value = await api('/api/overview')
-  events.value = await api('/api/events?limit=40')
+async function load(force = false) {
+  await Promise.all([
+    cache.swr('overview', () => api('/api/overview'), {
+      ttlMs: 2000,
+      force,
+      onData: (data) => { overview.value = data },
+    }),
+    cache.swr('events:40', () => api('/api/events?limit=40'), {
+      ttlMs: 1500,
+      force,
+      onData: (data) => { events.value = data },
+    }),
+  ])
 }
 
 async function testDoorbell() {

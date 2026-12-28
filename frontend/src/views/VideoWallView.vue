@@ -2,9 +2,11 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { CloudUpload, Download, Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
 
 const toast = useToastStore()
+const cache = useCacheStore()
 const state = ref<any>({ online: false, windows: [], statuses: {}, audio_outputs: [], sources: [], scenes: [], video_outputs: [] })
 const selectedWinId = ref<string | null>(null)
 const selectedSubId = ref<number>(1)
@@ -113,13 +115,8 @@ function isProtectedWindow(w: any): boolean {
   return hasAnnounce || hasAudio
 }
 
-async function load() {
-  try {
-    state.value = await api('/api/decoder/state')
-  } catch (e: any) {
-    toast.error(e.message)
-    return
-  }
+function applyState(data: any) {
+  state.value = data
   const mapped = (state.value.video_outputs || []).filter((o: any) => o.mapped)
   const maxCol = mapped.reduce((acc: number, o: any) => Math.max(acc, Math.ceil(((o.x || 0) + (o.width || 1920)) / 1920)), 2)
   const maxRow = mapped.reduce((acc: number, o: any) => Math.max(acc, Math.ceil(((o.y || 0) + (o.height || 1920)) / 1920)), 1)
@@ -129,6 +126,22 @@ async function load() {
     selectWindow(state.value.windows[0], 1)
   } else if (selectedWindow.value) {
     syncEditForm(selectedWindow.value)
+  }
+}
+
+async function load(force = false) {
+  try {
+    await cache.swr(
+      'decoder:state',
+      () => api(force ? '/api/decoder/state?force=1' : '/api/decoder/state'),
+      {
+        ttlMs: 1500,
+        force,
+        onData: (data) => applyState(data),
+      },
+    )
+  } catch (e: any) {
+    toast.error(e.message)
   }
 }
 
@@ -198,9 +211,22 @@ async function quickChangeGrid(w: any, newMode: number) {
 
 async function applyWindowEdit() {
   if (!editForm.value) return
+  const snapshot = cloneValue(state.value)
+  const mode = Number(editForm.value.window_mode)
+  const nextSubs = editForm.value.sub_windows.slice(0, mode)
+  const winId = editForm.value.id
+  const target = (state.value.windows || []).find((w: any) => w.id === winId)
+  if (target) {
+    target.x = editForm.value.x
+    target.y = editForm.value.y
+    target.width = editForm.value.width
+    target.height = editForm.value.height
+    target.window_mode = mode
+    target.sub_windows = cloneValue(nextSubs)
+    cache.set('decoder:state', state.value)
+  }
   try {
-    const mode = Number(editForm.value.window_mode)
-    await api(`/api/decoder/windows/${editForm.value.id}`, {
+    await api(`/api/decoder/windows/${winId}`, {
       method: 'PUT',
       body: JSON.stringify({
         x: editForm.value.x,
@@ -208,12 +234,14 @@ async function applyWindowEdit() {
         width: editForm.value.width,
         height: editForm.value.height,
         window_mode: mode,
-        sub_windows: editForm.value.sub_windows.slice(0, mode),
+        sub_windows: nextSubs,
       }),
     })
-    toast.success(`Updated window ${editForm.value.id}`)
-    await load()
+    toast.success(`Updated window ${winId}`)
+    await load(true)
   } catch (e: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
     toast.error(e.message)
   }
 }
@@ -273,6 +301,27 @@ async function onDropOnCanvas(e: DragEvent) {
   const x = Math.min(wallWidth.value - 960, Math.max(0, snapX))
   const y = Math.min(wallHeight.value - 960, Math.max(0, snapY))
 
+  const snapshot = cloneValue(state.value)
+  const tempId = `pending-${Date.now()}`
+  state.value.windows = [
+    ...(state.value.windows || []),
+    {
+      id: tempId,
+      x,
+      y,
+      width: 960,
+      height: 960,
+      window_mode: 1,
+      sub_windows: [{
+        id: 1,
+        signalMode: src.signalMode,
+        streamingChannelID: src.signalMode === 'stream id' ? String(src.id) : '',
+        videoInputChannelID: src.signalMode === 'video input' ? String(src.id) : '',
+      }],
+    },
+  ]
+  cache.set('decoder:state', state.value)
+
   try {
     const res = await api<{ id: string }>('/api/decoder/windows', {
       method: 'POST',
@@ -284,19 +333,27 @@ async function onDropOnCanvas(e: DragEvent) {
         window_mode: 1,
       }),
     })
+    const tmp = (state.value.windows || []).find((w: any) => w.id === tempId)
+    if (tmp) tmp.id = res.id
     toast.success(`Opened ${src.name} in window ${res.id}`)
-    await load()
+    await load(true)
   } catch (err: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
     toast.error(err.message)
   }
 }
 
 async function saveOutputsMapping() {
+  const snapshot = cloneValue(state.value)
+  cache.set('decoder:state', state.value)
   try {
     await api('/api/decoder/outputs', { method: 'PUT', body: JSON.stringify(state.value.video_outputs) })
     toast.success('Saved physical output mapping to VideoWall1')
-    await load()
+    await load(true)
   } catch (err: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
     toast.error(err.message)
   }
 }
@@ -521,11 +578,37 @@ async function createGridInRegion(mode: number) {
 }
 
 async function addWindow() {
+  const snapshot = cloneValue(state.value)
+  const tempId = `pending-${Date.now()}`
+  const mode = Number(newForm.value.window_mode || 1)
+  const subs = Array.from({ length: mode }, (_, i) => ({
+    id: i + 1,
+    signalMode: 'stream id',
+    streamingChannelID: i === 0 ? String(newForm.value.streaming_channel_id || '') : '',
+    videoInputChannelID: '',
+  }))
+  state.value.windows = [
+    ...(state.value.windows || []),
+    {
+      id: tempId,
+      x: newForm.value.x,
+      y: newForm.value.y,
+      width: newForm.value.width,
+      height: newForm.value.height,
+      window_mode: mode,
+      sub_windows: subs,
+    },
+  ]
+  cache.set('decoder:state', state.value)
   try {
     const res = await api<{ id: string }>('/api/decoder/windows', { method: 'POST', body: JSON.stringify(newForm.value) })
+    const tmp = (state.value.windows || []).find((w: any) => w.id === tempId)
+    if (tmp) tmp.id = res.id
     toast.success(`Opened window ${res.id}`)
-    await load()
+    await load(true)
   } catch (e: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
     toast.error(e.message)
   }
 }
@@ -537,17 +620,32 @@ async function quickOpenSource(src: any, x: number) {
 }
 
 async function removeWindow(id: string) {
+  const snapshot = cloneValue(state.value)
+  state.value.windows = (state.value.windows || []).filter((w: any) => w.id !== id)
+  if (selectedWinId.value === id) selectedWinId.value = null
+  cache.set('decoder:state', state.value)
   try {
     await api(`/api/decoder/windows/${id}`, { method: 'DELETE' })
-    if (selectedWinId.value === id) selectedWinId.value = null
     toast.success(`Closed window ${id}`)
-    await load()
+    await load(true)
   } catch (e: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
     toast.error(e.message)
   }
 }
 
 async function onSelectAudioTarget(out: any, targetKey: string) {
+  const snapshot = cloneValue(state.value)
+  if (!targetKey) {
+    out.enabled = false
+  } else {
+    const [winId, subStr] = targetKey.split(':')
+    out.enabled = true
+    out.windowID = winId
+    out.subWinID = subStr
+  }
+  cache.set('decoder:state', state.value)
   try {
     if (!targetKey) {
       await api(`/api/decoder/audio/${out.id}`, {
@@ -573,16 +671,25 @@ async function onSelectAudioTarget(out: any, targetKey: string) {
       })
       toast.success(`Routed Win ${winId} #${subStr} audio to ${out.channelName}`)
     }
-    await load()
+    await load(true)
   } catch (e: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
     toast.error(`${out.channelName}: ${e.message}`)
   }
 }
 
 async function bindAudioToSelected(out: any, enable: boolean) {
+  const snapshot = cloneValue(state.value)
+  const wid = selectedWinId.value || out.windowID || '0'
+  const sub = selectedSubId.value || Number(out.subWinID || 1)
+  out.enabled = enable
+  if (enable) {
+    out.windowID = wid
+    out.subWinID = String(sub)
+  }
+  cache.set('decoder:state', state.value)
   try {
-    const wid = selectedWinId.value || out.windowID || '0'
-    const sub = selectedSubId.value || Number(out.subWinID || 1)
     await api(`/api/decoder/audio/${out.id}`, {
       method: 'PUT',
       body: JSON.stringify({
@@ -593,8 +700,10 @@ async function bindAudioToSelected(out: any, enable: boolean) {
       }),
     })
     toast.success(enable ? `Bound ${out.channelName} to Win ${wid} Sub #${sub}` : `Muted ${out.channelName}`)
-    await load()
+    await load(true)
   } catch (e: any) {
+    applyState(snapshot)
+    cache.set('decoder:state', snapshot)
     toast.error(e.message)
   }
 }
@@ -691,7 +800,7 @@ onUnmounted(() => {
         <button @click="restoreSnapshot" class="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-slate-200" title="Push saved backup config to decoder">
           <Upload class="w-3.5 h-3.5" /> Restore
         </button>
-        <button @click="load" class="p-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300" title="Refresh">
+        <button @click="load(true)" class="p-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300" title="Refresh">
           <RefreshCw class="w-4 h-4" />
         </button>
       </div>

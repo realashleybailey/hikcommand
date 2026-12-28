@@ -2,31 +2,55 @@
 import { onMounted, ref } from 'vue'
 import { Save } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
 
 const toast = useToastStore()
+const cache = useCacheStore()
 const integrations = ref<Record<string, any>>({})
 const zones = ref<any[]>([])
 
-async function load() {
-  integrations.value = await api('/api/integrations')
-  zones.value = await api('/api/zones')
+async function load(force = false) {
+  await Promise.all([
+    cache.swr('integrations', () => api('/api/integrations'), {
+      ttlMs: 2000,
+      force,
+      onData: (data) => { integrations.value = data },
+    }),
+    cache.swr('zones', () => api('/api/zones'), {
+      ttlMs: 2000,
+      force,
+      onData: (data) => { zones.value = data },
+    }),
+  ])
 }
 
 async function saveSection(key: string) {
+  const prev = cache.get<Record<string, any>>('integrations')
+  cache.set('integrations', cloneValue(integrations.value))
   try {
     await api(`/api/integrations/${key}`, { method: 'PUT', body: JSON.stringify(integrations.value[key]) })
     toast.success(`Saved ${key} configuration`)
   } catch (e: any) {
+    if (prev) {
+      integrations.value = prev
+      cache.set('integrations', prev)
+    }
     toast.error(e.message)
   }
 }
 
 async function saveZone(z: any) {
+  const prev = cache.get<any[]>('zones')
+  cache.set('zones', cloneValue(zones.value))
   try {
     await api(`/api/zones/${z.zone_number}`, { method: 'PUT', body: JSON.stringify(z) })
     toast.success(`Saved zone ${z.zone_number}`)
   } catch (e: any) {
+    if (prev) {
+      zones.value = prev
+      cache.set('zones', prev)
+    }
     toast.error(e.message)
   }
 }

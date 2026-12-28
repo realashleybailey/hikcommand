@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { startAuthentication } from '@simplewebauthn/browser'
 import { api } from '../lib/api'
+import { useCacheStore } from './cache'
 
 export interface UserInfo {
   id: number
@@ -61,6 +62,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function logout() {
     await api('/api/auth/logout', { method: 'POST' })
     user.value = null
+    useCacheStore().clearAll()
   }
 
   return { user, checked, methods, fetchMe, fetchMethods, loginPassword, loginPasskey, logout }

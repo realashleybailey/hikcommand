@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -16,6 +17,17 @@ from ..services.proxmox_poller import proxmox_poller
 from ..services.stream_manager import stream_manager
 
 router = APIRouter(prefix="/api", tags=["HikCommand"])
+
+_decoder_state_cache: dict[str, Any] | None = None
+_decoder_state_cached_at: float = 0.0
+_decoder_state_lock = asyncio.Lock()
+DECODER_STATE_TTL = 5.0
+
+
+def _invalidate_decoder_cache() -> None:
+    global _decoder_state_cache, _decoder_state_cached_at
+    _decoder_state_cache = None
+    _decoder_state_cached_at = 0.0
 
 
 @router.get("/overview")
@@ -158,32 +170,43 @@ class AudioSetBody(BaseModel):
 
 
 @router.get("/decoder/state")
-async def get_decoder_state(user: User = Depends(get_current_user)):
-    try:
-        windows, statuses, audio, sources, scenes, video_outputs = await asyncio.gather(
-            decoder_client.get_windows(),
-            decoder_client.get_window_statuses(),
-            decoder_client.get_audio_outputs(),
-            decoder_client.get_signal_sources(),
-            decoder_client.get_scenes(),
-            decoder_client.get_video_outputs(),
-        )
-        return {
-            "online": True,
-            "windows": windows,
-            "statuses": statuses,
-            "audio_outputs": audio,
-            "sources": sources,
-            "scenes": scenes,
-            "video_outputs": video_outputs,
-        }
-    except Exception as exc:
-        return {"online": False, "error": str(exc), "windows": [], "statuses": {}, "audio_outputs": [], "sources": [], "scenes": [], "video_outputs": []}
+async def get_decoder_state(force: bool = False, user: User = Depends(get_current_user)):
+    global _decoder_state_cache, _decoder_state_cached_at
+    now = time.monotonic()
+    if not force and _decoder_state_cache is not None and (now - _decoder_state_cached_at) < DECODER_STATE_TTL:
+        return _decoder_state_cache
+    async with _decoder_state_lock:
+        now = time.monotonic()
+        if not force and _decoder_state_cache is not None and (now - _decoder_state_cached_at) < DECODER_STATE_TTL:
+            return _decoder_state_cache
+        try:
+            windows, statuses, audio, sources, scenes, video_outputs = await asyncio.gather(
+                decoder_client.get_windows(),
+                decoder_client.get_window_statuses(),
+                decoder_client.get_audio_outputs(),
+                decoder_client.get_signal_sources(),
+                decoder_client.get_scenes(),
+                decoder_client.get_video_outputs(),
+            )
+            _decoder_state_cache = {
+                "online": True,
+                "windows": windows,
+                "statuses": statuses,
+                "audio_outputs": audio,
+                "sources": sources,
+                "scenes": scenes,
+                "video_outputs": video_outputs,
+            }
+            _decoder_state_cached_at = time.monotonic()
+            return _decoder_state_cache
+        except Exception as exc:
+            return {"online": False, "error": str(exc), "windows": [], "statuses": {}, "audio_outputs": [], "sources": [], "scenes": [], "video_outputs": []}
 
 
 @router.put("/decoder/outputs")
 async def update_decoder_outputs(outputs: list[dict[str, Any]], user: User = Depends(get_current_user)):
     await decoder_client.set_wall_outputs(outputs)
+    _invalidate_decoder_cache()
     return {"ok": True}
 
 
@@ -194,6 +217,7 @@ async def create_decoder_window(body: WindowCreateBody, user: User = Depends(get
         body.streaming_channel_id, body.window_mode,
         body.signal_mode, body.video_input_channel_id,
     )
+    _invalidate_decoder_cache()
     return {"id": win_id}
 
 
@@ -203,6 +227,7 @@ async def update_decoder_window(window_id: str, body: WindowUpdateBody, user: Us
         window_id, body.x, body.y, body.width, body.height, body.window_mode,
         [s.model_dump() for s in body.sub_windows],
     )
+    _invalidate_decoder_cache()
     return {"ok": True}
 
 
@@ -220,24 +245,28 @@ async def delete_decoder_window(window_id: str, force: bool = False, user: User 
                     detail="Protected window (holds Announce or active HDMI audio). Mute/unbind audio first to remove.",
                 )
     await decoder_client.delete_window(window_id)
+    _invalidate_decoder_cache()
     return {"ok": True}
 
 
 @router.put("/decoder/audio/{channel_id}")
 async def set_decoder_audio(channel_id: str, body: AudioSetBody, user: User = Depends(get_current_user)):
     await decoder_client.set_audio_output(channel_id, body.enabled, body.wall_id, body.window_id, body.sub_win_id)
+    _invalidate_decoder_cache()
     return {"ok": True}
 
 
 @router.post("/decoder/scenes/{scene_id}/save")
 async def save_decoder_scene(scene_id: int, user: User = Depends(get_current_user)):
     await decoder_client.save_scene(scene_id)
+    _invalidate_decoder_cache()
     return {"ok": True}
 
 
 @router.post("/decoder/scenes/{scene_id}/load")
 async def load_decoder_scene(scene_id: int, user: User = Depends(get_current_user)):
     await decoder_client.load_scene(scene_id)
+    _invalidate_decoder_cache()
     return {"ok": True}
 
 
@@ -280,6 +309,7 @@ async def sync_streams_to_decoder(user: User = Depends(get_current_user), sessio
                 unchanged.append(st.slug)
         except Exception as exc:
             errors.append({"slug": st.slug, "error": str(exc)})
+    _invalidate_decoder_cache()
     return {"host_ip": host_ip, "created": created, "updated": updated, "unchanged": unchanged, "errors": errors}
 
 
@@ -355,6 +385,7 @@ async def restore_decoder_snapshot(user: User = Depends(get_current_user), sessi
             )
 
     await decoder_client.save_scene(1)
+    _invalidate_decoder_cache()
     return {"ok": True, "restored_windows": len(id_map)}
 
 

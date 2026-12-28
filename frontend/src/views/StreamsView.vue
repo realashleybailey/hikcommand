@@ -2,9 +2,11 @@
 import { onMounted, ref } from 'vue'
 import { CloudUpload, Pencil, Plus, RotateCw, Trash2, X } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
 
 const toast = useToastStore()
+const cache = useCacheStore()
 
 const streams = ref<any[]>([])
 const showForm = ref(false)
@@ -23,8 +25,12 @@ const draft = ref({
   overlay_text: '',
 })
 
-async function load() {
-  streams.value = await api('/api/streams')
+async function load(force = false) {
+  await cache.swr('streams', () => api('/api/streams'), {
+    ttlMs: 2000,
+    force,
+    onData: (data) => { streams.value = data },
+  })
 }
 
 function openNew() {
@@ -52,38 +58,75 @@ function openEdit(s: any) {
 }
 
 async function saveStream() {
+  const snapshot = cloneValue(streams.value)
+  const payload = cloneValue(draft.value)
+  const editId = editingId.value
+  if (editId !== null) {
+    const idx = streams.value.findIndex((s) => s.id === editId)
+    if (idx !== -1) streams.value[idx] = { ...streams.value[idx], ...payload }
+  } else {
+    streams.value.push({ id: -Date.now(), ...payload, running: payload.enabled })
+  }
+  cache.set('streams', streams.value)
+  showForm.value = false
+  editingId.value = null
+
   try {
-    if (editingId.value !== null) {
-      await api(`/api/streams/${editingId.value}`, { method: 'PUT', body: JSON.stringify(draft.value) })
-      toast.success(`Updated stream ${draft.value.slug}`)
+    if (editId !== null) {
+      await api(`/api/streams/${editId}`, { method: 'PUT', body: JSON.stringify(payload) })
+      toast.success(`Updated stream ${payload.slug}`)
     } else {
-      await api('/api/streams', { method: 'POST', body: JSON.stringify(draft.value) })
-      toast.success(`Created stream ${draft.value.slug}`)
+      await api('/api/streams', { method: 'POST', body: JSON.stringify(payload) })
+      toast.success(`Created stream ${payload.slug}`)
     }
-    showForm.value = false
-    editingId.value = null
-    await load()
+    await load(true)
   } catch (e: any) {
+    streams.value = snapshot
+    cache.set('streams', snapshot)
     toast.error(e.message)
   }
 }
 
 async function toggleEnabled(s: any) {
-  await api(`/api/streams/${s.id}`, { method: 'PUT', body: JSON.stringify({ ...s, enabled: !s.enabled }) })
-  toast.info(`${s.name} ${!s.enabled ? 'enabled' : 'disabled'}`)
-  await load()
+  const snapshot = cloneValue(streams.value)
+  const next = !s.enabled
+  s.enabled = next
+  s.running = next
+  cache.set('streams', streams.value)
+  try {
+    await api(`/api/streams/${s.id}`, { method: 'PUT', body: JSON.stringify({ ...s, enabled: next }) })
+    toast.info(`${s.name} ${next ? 'enabled' : 'disabled'}`)
+    await load(true)
+  } catch (e: any) {
+    streams.value = snapshot
+    cache.set('streams', snapshot)
+    toast.error(e.message)
+  }
 }
 
 async function restart(id: number) {
-  await api(`/api/streams/${id}/restart`, { method: 'POST' })
-  toast.success('Stream restarted')
-  await load()
+  try {
+    await api(`/api/streams/${id}/restart`, { method: 'POST' })
+    toast.success('Stream restarted')
+    await load(true)
+  } catch (e: any) {
+    toast.error(e.message)
+  }
 }
 
 async function remove(id: number) {
-  await api(`/api/streams/${id}`, { method: 'DELETE' })
-  toast.success('Stream deleted')
-  await load()
+  const snapshot = cloneValue(streams.value)
+  streams.value = streams.value.filter((s) => s.id !== id)
+  cache.set('streams', streams.value)
+  try {
+    await api(`/api/streams/${id}`, { method: 'DELETE' })
+    toast.success('Stream deleted')
+    await load(true)
+  } catch (e: any) {
+    streams.value = snapshot
+    cache.set('streams', snapshot)
+    toast.error(e.message)
+  }
 }
 
 async function syncToDecoder() {

@@ -2,9 +2,11 @@
 import { onMounted, ref } from 'vue'
 import { Pencil, Play, Plus, Trash2, X } from 'lucide-vue-next'
 import { api } from '../lib/api'
+import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
 
 const toast = useToastStore()
+const cache = useCacheStore()
 
 const rules = ref<any[]>([])
 const showForm = ref(false)
@@ -19,8 +21,12 @@ const draft = ref({
   actions_json: '[{"type":"announce.speak","text":"Alert: {{cid_message}}","chime":true}]',
 })
 
-async function load() {
-  rules.value = await api('/api/rules')
+async function load(force = false) {
+  await cache.swr('rules', () => api('/api/rules'), {
+    ttlMs: 2000,
+    force,
+    onData: (data) => { rules.value = data },
+  })
 }
 
 function openNew() {
@@ -60,32 +66,64 @@ function formatJson(raw: string): string {
 }
 
 async function saveRule() {
+  const snapshot = cloneValue(rules.value)
+  const payload = cloneValue(draft.value)
+  const editId = editingId.value
+  if (editId !== null) {
+    const idx = rules.value.findIndex((r) => r.id === editId)
+    if (idx !== -1) rules.value[idx] = { ...rules.value[idx], ...payload }
+  } else {
+    rules.value.push({ id: -Date.now(), ...payload })
+  }
+  cache.set('rules', rules.value)
+  showForm.value = false
+  editingId.value = null
+
   try {
-    if (editingId.value !== null) {
-      await api(`/api/rules/${editingId.value}`, { method: 'PUT', body: JSON.stringify(draft.value) })
-      toast.success(`Updated rule "${draft.value.name}"`)
+    if (editId !== null) {
+      await api(`/api/rules/${editId}`, { method: 'PUT', body: JSON.stringify(payload) })
+      toast.success(`Updated rule "${payload.name}"`)
     } else {
-      await api('/api/rules', { method: 'POST', body: JSON.stringify(draft.value) })
-      toast.success(`Created rule "${draft.value.name}"`)
+      await api('/api/rules', { method: 'POST', body: JSON.stringify(payload) })
+      toast.success(`Created rule "${payload.name}"`)
     }
-    showForm.value = false
-    editingId.value = null
-    await load()
+    await load(true)
   } catch (e: any) {
+    rules.value = snapshot
+    cache.set('rules', snapshot)
     toast.error(e.message)
   }
 }
 
 async function toggleRule(r: any) {
-  await api(`/api/rules/${r.id}`, { method: 'PUT', body: JSON.stringify({ ...r, enabled: !r.enabled }) })
-  toast.info(`Rule ${!r.enabled ? 'enabled' : 'disabled'}`)
-  await load()
+  const snapshot = cloneValue(rules.value)
+  const next = !r.enabled
+  r.enabled = next
+  cache.set('rules', rules.value)
+  try {
+    await api(`/api/rules/${r.id}`, { method: 'PUT', body: JSON.stringify({ ...r, enabled: next }) })
+    toast.info(`Rule ${next ? 'enabled' : 'disabled'}`)
+    await load(true)
+  } catch (e: any) {
+    rules.value = snapshot
+    cache.set('rules', snapshot)
+    toast.error(e.message)
+  }
 }
 
 async function deleteRule(id: number) {
-  await api(`/api/rules/${id}`, { method: 'DELETE' })
-  toast.success('Rule deleted')
-  await load()
+  const snapshot = cloneValue(rules.value)
+  rules.value = rules.value.filter((r) => r.id !== id)
+  cache.set('rules', rules.value)
+  try {
+    await api(`/api/rules/${id}`, { method: 'DELETE' })
+    toast.success('Rule deleted')
+    await load(true)
+  } catch (e: any) {
+    rules.value = snapshot
+    cache.set('rules', snapshot)
+    toast.error(e.message)
+  }
 }
 
 async function testRule(r: any) {
