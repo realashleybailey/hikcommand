@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { CloudUpload, Download, Eye, EyeOff, Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Search, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
+import { CloudUpload, Download, Eye, EyeOff, GripVertical, Lock, Monitor, Plus, RefreshCw, Save, Search, SlidersHorizontal, Trash2, Upload, Volume2, VolumeX } from 'lucide-vue-next'
+import BaseModal from '../components/BaseModal.vue'
 import { api } from '../lib/api'
 import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
@@ -17,6 +18,10 @@ const dragOverTarget = ref<string | null>(null)
 const editForm = ref<any>(null)
 const newForm = ref({ x: 0, y: 0, width: 1920, height: 1920, streaming_channel_id: 1, window_mode: 1 })
 const clickedEmpty = ref<{ x: number; y: number; width: number; height: number; outputName: string } | null>(null)
+const showWindowModal = ref(false)
+const showCreateModal = ref(false)
+const showAudioModal = ref(false)
+const showOutputsModal = ref(false)
 const snapGuide = ref<{ x: number | null; y: number | null }>({ x: null, y: null })
 const outputGrid = ref<{ cols: number; rows: number }>({ cols: 2, rows: 1 })
 const arrangeCanvasRef = ref<HTMLElement | null>(null)
@@ -685,6 +690,17 @@ async function onPointerUp() {
   }
 }
 
+function openWindowModal(w: any) {
+  selectWindow(w, 1)
+  showWindowModal.value = true
+}
+
+function openCreateModal() {
+  clickedEmpty.value = { x: 0, y: 0, width: 1920, height: 1920, outputName: 'Wall Canvas' }
+  Object.assign(newForm.value, { x: 0, y: 0, width: 1920, height: 1920 })
+  showCreateModal.value = true
+}
+
 function onClickEmptyCanvas(e: MouseEvent) {
   if (!canvasRef.value) return
   const rect = canvasRef.value.getBoundingClientRect()
@@ -697,13 +713,14 @@ function onClickEmptyCanvas(e: MouseEvent) {
     : { x: Math.floor(clickX / 1920) * 1920, y: Math.floor(clickY / 1920) * 1920, width: 1920, height: 1920, outputName: 'Wall Region' }
   clickedEmpty.value = target
   Object.assign(newForm.value, { x: target.x, y: target.y, width: target.width, height: target.height })
+  showCreateModal.value = true
 }
 
 async function createGridInRegion(mode: number) {
-  if (!clickedEmpty.value) return
   newForm.value.window_mode = mode
-  await addWindow()
+  showCreateModal.value = false
   clickedEmpty.value = null
+  await addWindow()
 }
 
 async function addWindow() {
@@ -951,40 +968,67 @@ onUnmounted(() => {
         <h1 class="text-2xl font-semibold text-white">Video Wall Studio</h1>
         <p class="text-sm text-slate-400">Drag feeds onto cells, drag window headers to move, drag bottom-right corner to resize</p>
       </div>
-      <div class="flex items-center gap-2">
-        <select v-model.number="selectedScene" class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200">
-          <option v-for="sc in (state.scenes.length ? state.scenes : [{id:1,name:'scene01'}])" :key="sc.id" :value="sc.id">
-            {{ sc.name }}
-          </option>
-        </select>
-        <button @click="loadScene" class="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-slate-200">
-          Recall
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center rounded-xl border border-white/10 bg-slate-900/80 p-1 gap-1">
+          <select v-model.number="selectedScene" class="bg-transparent px-2.5 py-1 text-xs text-slate-200 focus:outline-none">
+            <option v-for="sc in (state.scenes.length ? state.scenes : [{id:1,name:'scene01'}])" :key="sc.id" :value="sc.id" class="bg-slate-900">
+              {{ sc.name }}
+            </option>
+          </select>
+          <button @click="loadScene" class="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white hover:bg-white/10 transition-colors">
+            Recall
+          </button>
+          <button @click="saveScene" class="flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1 text-xs font-medium text-white transition-all active:scale-[0.98]">
+            <Save class="w-3.5 h-3.5" /> Save
+          </button>
+        </div>
+
+        <button
+          @click="openCreateModal"
+          class="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-900/80 hover:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-all active:scale-[0.98]"
+        >
+          <Plus class="w-3.5 h-3.5 text-indigo-400" /> New Window
         </button>
-        <button @click="saveScene" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-medium text-white">
-          <Save class="w-3.5 h-3.5" /> Save Scene
+
+        <button
+          @click="showOutputsModal = true"
+          class="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-900/80 hover:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-all active:scale-[0.98]"
+        >
+          <Monitor class="w-3.5 h-3.5 text-indigo-400" /> Outputs
         </button>
-        <button @click="syncStreamsToDecoder" class="flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 px-3 py-2 text-xs font-medium text-indigo-200" title="Push all HikCommand RTSP streams to decoder">
-          <CloudUpload class="w-3.5 h-3.5" /> Sync Streams
+
+        <button
+          @click="showAudioModal = true"
+          class="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-900/80 hover:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-all active:scale-[0.98]"
+        >
+          <Volume2 class="w-3.5 h-3.5 text-emerald-400" /> Audio
         </button>
-        <button @click="saveSnapshot" class="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-slate-200" title="Backup current decoder config to HikCommand">
-          <Download class="w-3.5 h-3.5" /> Backup
-        </button>
-        <button @click="restoreSnapshot" class="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-slate-200" title="Push saved backup config to decoder">
-          <Upload class="w-3.5 h-3.5" /> Restore
-        </button>
+
         <button
           @click="livePreview = !livePreview"
-          class="flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors"
-          :class="livePreview ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25' : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'"
+          class="flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-all active:scale-[0.98]"
+          :class="livePreview ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25' : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-slate-800'"
           title="Toggle live feed preview inside grid cells"
         >
           <Eye v-if="livePreview" class="w-3.5 h-3.5" />
           <EyeOff v-else class="w-3.5 h-3.5" />
           Live Preview
         </button>
-        <button @click="load(true)" class="p-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300" title="Refresh">
-          <RefreshCw class="w-4 h-4" />
-        </button>
+
+        <div class="flex items-center rounded-xl border border-white/10 bg-slate-900/80 p-1 gap-1">
+          <button @click="syncStreamsToDecoder" class="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-500/15 transition-colors" title="Push all HikCommand RTSP streams to decoder">
+            <CloudUpload class="w-3.5 h-3.5" /> Sync
+          </button>
+          <button @click="saveSnapshot" class="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-white/10 transition-colors" title="Backup decoder config">
+            <Download class="w-3.5 h-3.5" /> Backup
+          </button>
+          <button @click="restoreSnapshot" class="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-white/10 transition-colors" title="Restore saved backup">
+            <Upload class="w-3.5 h-3.5" /> Restore
+          </button>
+          <button @click="load(true)" class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors" title="Refresh">
+            <RefreshCw class="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
 
@@ -1054,6 +1098,9 @@ onUnmounted(() => {
                 <option :value="9">3×3</option>
                 <option :value="16">4×4</option>
               </select>
+              <button @click.stop="openWindowModal(w)" class="p-0.5 rounded text-slate-400 hover:text-indigo-300 transition-colors" title="Edit window & sources">
+                <SlidersHorizontal class="w-3 h-3" />
+              </button>
               <Lock v-if="isProtectedWindow(w)" class="w-3 h-3 text-emerald-400 shrink-0" title="Protected (Announce / Audio)" />
               <button v-else @click.stop="removeWindow(w.id)" class="text-rose-400 hover:text-rose-300" title="Close window">
                 <Trash2 class="w-3 h-3" />
@@ -1118,26 +1165,6 @@ onUnmounted(() => {
           </div>
           </div>
         </div>
-
-        <!-- Click-Empty-Space Quick Grid Builder -->
-        <div v-if="clickedEmpty" class="shrink-0 rounded-xl border border-indigo-500/40 bg-indigo-950/40 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div>
-            <div class="font-semibold text-white">Configure Grid on {{ clickedEmpty.outputName }} ({{ clickedEmpty.x }}, {{ clickedEmpty.y }} • {{ clickedEmpty.width }}×{{ clickedEmpty.height }})</div>
-            <div class="text-slate-400 mt-0.5">Pick a split layout to open immediately on this output</div>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <select v-model.number="newForm.streaming_channel_id" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
-              <option v-for="src in (state.sources || []).filter((s: any) => s.signalMode === 'stream id')" :key="src.id" :value="Number(src.id)">
-                [{{ src.group }}] {{ src.name }}
-              </option>
-            </select>
-            <button @click="createGridInRegion(1)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">1×1 Full</button>
-            <button @click="createGridInRegion(4)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">2×2 Quad</button>
-            <button @click="createGridInRegion(9)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">3×3 Grid</button>
-            <button @click="createGridInRegion(16)" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white transition-colors">4×4 Grid</button>
-            <button @click="clickedEmpty = null" class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:bg-slate-800 transition-colors">Cancel</button>
-          </div>
-        </div>
       </div>
 
       <!-- Connected Right Dock: Draggable Signal Sources -->
@@ -1186,42 +1213,41 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Granular Window & Split Editor + Audio Routing -->
-    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
-      <div v-if="editForm" class="xl:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-sm font-semibold text-white flex items-center gap-2">
-            <Grid class="w-4 h-4 text-indigo-400" />
-            Window {{ editForm.id }} (Sub-window #{{ selectedSubId }})
-          </h2>
-          <div class="flex flex-wrap gap-1.5 text-[11px]">
-            <button type="button" @click="snapPreset('hdmi1')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">HDMI 1 Full</button>
-            <button type="button" @click="snapPreset('hdmi3')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">HDMI 3 Full</button>
-            <button type="button" @click="snapPreset('trq')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Top-Right Alert</button>
-            <button type="button" @click="snapPreset('hidden3')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">288×288 Audio</button>
-          </div>
+    <!-- Modal 1: Window & Split Editor -->
+    <BaseModal
+      :open="showWindowModal && Boolean(editForm)"
+      :title="`Edit Window ${editForm?.id ?? ''}`"
+      :subtitle="`Sub-window #${selectedSubId} • Position, size, split grid & feed mapping`"
+      size="2xl"
+      @close="showWindowModal = false"
+    >
+      <div v-if="editForm" class="space-y-4 text-xs">
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" @click="snapPreset('hdmi1')" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 transition-colors">HDMI 1 Full</button>
+          <button type="button" @click="snapPreset('hdmi3')" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 transition-colors">HDMI 3 Full</button>
+          <button type="button" @click="snapPreset('trq')" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 transition-colors">Top-Right Quarter</button>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div>
             <label class="text-slate-400 block mb-1">X</label>
-            <input v-model.number="editForm.x" type="number" class="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white" />
+            <input v-model.number="editForm.x" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" />
           </div>
           <div>
             <label class="text-slate-400 block mb-1">Y</label>
-            <input v-model.number="editForm.y" type="number" class="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white" />
+            <input v-model.number="editForm.y" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" />
           </div>
           <div>
             <label class="text-slate-400 block mb-1">Width</label>
-            <input v-model.number="editForm.width" type="number" class="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white" />
+            <input v-model.number="editForm.width" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" />
           </div>
           <div>
             <label class="text-slate-400 block mb-1">Height</label>
-            <input v-model.number="editForm.height" type="number" class="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white" />
+            <input v-model.number="editForm.height" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" />
           </div>
           <div>
             <label class="text-slate-400 block mb-1">Split Mode</label>
-            <select v-model.number="editForm.window_mode" class="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
+            <select v-model.number="editForm.window_mode" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white">
               <option :value="1">1×1 (Single)</option>
               <option :value="4">2×2 (Quad)</option>
               <option :value="9">3×3 (9-way)</option>
@@ -1230,130 +1256,126 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div
             v-for="idx in editForm.window_mode"
             :key="idx"
-            class="flex items-center gap-2 rounded-lg border p-2"
-            :class="selectedSubId === idx ? 'border-indigo-500/60 bg-indigo-500/10' : 'border-slate-800 bg-slate-950/60'"
+            class="flex items-center gap-2 rounded-xl border p-2"
+            :class="selectedSubId === idx ? 'border-indigo-500/60 bg-indigo-500/10' : 'border-white/10 bg-slate-950/60'"
           >
             <span class="font-mono text-slate-400 w-6">#{{ idx }}</span>
             <select
               :value="getSubSelectVal(editForm.sub_windows[idx - 1])"
               @change="setSubSource(idx - 1, ($event.target as HTMLSelectElement).value)"
-              class="flex-1 min-w-0 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+              class="flex-1 min-w-0 rounded-lg border border-white/10 bg-slate-950 px-2 py-1 text-white"
             >
               <option value="">-- Select Source --</option>
-              <option v-for="src in state.sources" :key="`${src.signalMode}:${src.id}`" :value="`${src.signalMode}:${src.id}`">
+              <option v-for="src in visibleSources" :key="`${src.signalMode}:${src.id}`" :value="`${src.signalMode}:${src.id}`">
                 [{{ src.group }}] {{ src.name }}
               </option>
             </select>
           </div>
         </div>
+      </div>
+      <template #footer>
+        <button @click="showWindowModal = false" class="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:bg-white/5 transition-colors">Cancel</button>
+        <button @click="applyWindowEdit(); showWindowModal = false" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-medium text-white transition-all active:scale-[0.98]">
+          Apply Changes
+        </button>
+      </template>
+    </BaseModal>
 
-        <div class="flex justify-end">
-          <button @click="applyWindowEdit" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-medium text-white">
-            Apply Layout &amp; Sources
-          </button>
+    <!-- Modal 2: Create Window / Grid -->
+    <BaseModal
+      :open="showCreateModal"
+      :title="`New Window — ${clickedEmpty?.outputName || 'Wall Canvas'}`"
+      subtitle="Configure position, size, initial stream, and split grid"
+      size="lg"
+      @close="showCreateModal = false"
+    >
+      <div class="space-y-4 text-xs">
+        <div>
+          <label class="text-slate-400 block mb-1">Initial Stream</label>
+          <select v-model.number="newForm.streaming_channel_id" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white">
+            <option v-for="src in visibleSources.filter((s: any) => s.signalMode === 'stream id')" :key="src.id" :value="Number(src.id)">
+              [{{ src.group }}] {{ src.name }} (Ch {{ src.id }})
+            </option>
+          </select>
+        </div>
+        <div class="grid grid-cols-4 gap-2.5">
+          <div><label class="text-slate-400 block mb-1">X</label><input v-model.number="newForm.x" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" /></div>
+          <div><label class="text-slate-400 block mb-1">Y</label><input v-model.number="newForm.y" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" /></div>
+          <div><label class="text-slate-400 block mb-1">Width</label><input v-model.number="newForm.width" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" /></div>
+          <div><label class="text-slate-400 block mb-1">Height</label><input v-model.number="newForm.height" type="number" class="w-full rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-white" /></div>
+        </div>
+        <div>
+          <label class="text-slate-400 block mb-1.5">Quick Open with Split Grid</label>
+          <div class="grid grid-cols-4 gap-2">
+            <button @click="createGridInRegion(1)" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 py-2 font-medium text-white transition-all active:scale-[0.98]">1×1 Full</button>
+            <button @click="createGridInRegion(4)" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 py-2 font-medium text-white transition-all active:scale-[0.98]">2×2 Quad</button>
+            <button @click="createGridInRegion(9)" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 py-2 font-medium text-white transition-all active:scale-[0.98]">3×3 Grid</button>
+            <button @click="createGridInRegion(16)" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 py-2 font-medium text-white transition-all active:scale-[0.98]">4×4 Grid</button>
+          </div>
         </div>
       </div>
+    </BaseModal>
 
-      <div class="space-y-6">
-        <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
-          <h2 class="text-sm font-semibold text-white flex items-center gap-2">
-            <Volume2 class="w-4 h-4 text-emerald-400" /> Audio Outputs (Route Any Feed)
-          </h2>
-          <div v-for="o in state.audio_outputs" :key="o.id" class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-2 text-xs">
-            <div class="flex items-center justify-between">
-              <span class="font-medium text-slate-200">{{ o.channelName.replace('AUDIO_OUT_', 'HDMI / Line Out ') }}</span>
-              <div class="flex items-center gap-1.5">
-                <button @click="bindAudioToSelected(o, true)" class="rounded px-2 py-0.5 text-[11px] font-medium bg-indigo-600/80 hover:bg-indigo-500 text-white" title="Bind to currently selected cell">
-                  Bind #{{ selectedSubId }}
-                </button>
-                <button v-if="o.enabled" @click="bindAudioToSelected(o, false)" class="rounded px-1.5 py-0.5 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300" title="Mute">
-                  <VolumeX class="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+    <!-- Modal 3: Unified Audio Routing -->
+    <BaseModal
+      :open="showAudioModal"
+      title="Audio Output Routing"
+      subtitle="Route any active window feed to HDMI or Line Out channels"
+      size="lg"
+      @close="showAudioModal = false"
+    >
+      <div class="space-y-2.5 text-xs">
+        <div v-for="o in state.audio_outputs" :key="o.id" class="rounded-xl border border-white/10 bg-slate-950/70 p-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-[140px]">
+            <div class="font-semibold text-white">{{ o.channelName.replace('AUDIO_OUT_', 'HDMI / Line Out ') }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ o.enabled ? `Active on Win ${o.windowID} #${o.subWinID}` : 'Muted' }}</div>
+          </div>
+          <div class="flex items-center gap-2 flex-1 min-w-[200px]">
             <select
               :value="o.enabled ? `${o.windowID}:${o.subWinID}` : ''"
               @change="onSelectAudioTarget(o, ($event.target as HTMLSelectElement).value)"
-              class="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              class="flex-1 rounded-xl border border-white/10 bg-slate-900 px-3 py-2 text-xs text-white"
             >
               <option value="">Muted / Off</option>
               <option v-for="t in activeFeedTargets" :key="t.key" :value="t.key">
                 {{ t.label }}
               </option>
             </select>
+            <button
+              v-if="o.enabled"
+              @click="onSelectAudioTarget(o, '')"
+              class="p-2 rounded-xl border border-white/10 bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 text-slate-300 transition-colors"
+              title="Mute output"
+            >
+              <VolumeX class="w-4 h-4" />
+            </button>
           </div>
         </div>
-
-        <form @submit.prevent="addWindow" class="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3 text-xs">
-          <h2 class="text-sm font-semibold text-white flex items-center gap-2"><Layers class="w-4 h-4 text-indigo-400" /> New Window</h2>
-          <div class="grid grid-cols-2 gap-2">
-            <select v-model.number="newForm.streaming_channel_id" class="col-span-2 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
-              <option v-for="src in (state.sources || []).filter((s: any) => s.signalMode === 'stream id')" :key="src.id" :value="Number(src.id)">
-                [{{ src.group }}] {{ src.name }} (Ch {{ src.id }})
-              </option>
-            </select>
-            <input v-model.number="newForm.x" type="number" placeholder="X" class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
-            <input v-model.number="newForm.y" type="number" placeholder="Y" class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
-            <input v-model.number="newForm.width" type="number" placeholder="Width" class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
-            <input v-model.number="newForm.height" type="number" placeholder="Height" class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
-            <select v-model.number="newForm.window_mode" class="col-span-2 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
-              <option :value="1">Split: 1×1 (Single)</option>
-              <option :value="4">Split: 2×2 (Quad)</option>
-              <option :value="9">Split: 3×3 (9-way)</option>
-              <option :value="16">Split: 4×4 (16-way)</option>
-            </select>
-          </div>
-          <button type="submit" class="w-full flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 py-2 font-medium text-white">
-            <Plus class="w-3.5 h-3.5" /> Open Window
-          </button>
-        </form>
       </div>
-    </div>
+    </BaseModal>
 
-    <!-- Physical Video Outputs (2x BNC, 4x HDMI) -->
-    <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 class="text-sm font-semibold text-white">Physical Video Outputs (2× BNC, 4× HDMI)</h2>
-          <p class="text-xs text-slate-400">Drag any HDMI or BNC output into a grid slot, then click Save Output Mapping</p>
-        </div>
-        <div class="flex items-center gap-2 text-xs">
-          <span class="text-slate-400">Grid:</span>
-          <select
-            :value="`${outputGrid.cols}x${outputGrid.rows}`"
-            @change="(() => { const [c, r] = ($event.target as HTMLSelectElement).value.split('x').map(Number); outputGrid = { cols: c, rows: r } })()"
-            class="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
-          >
-            <option value="2x1">2×1 (2 screens)</option>
-            <option value="3x1">3×1 (3 screens)</option>
-            <option value="4x1">4×1 (4 wide)</option>
-            <option value="2x2">2×2 (4 grid)</option>
-            <option value="3x2">3×2 (6 grid)</option>
-          </select>
-          <button @click="saveOutputsMapping" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white">
-            <Save class="w-3.5 h-3.5" /> Save Output Mapping
-          </button>
-        </div>
-      </div>
-
-      <!-- Windows Display Settings-Style Freeform Output Arrangement -->
-      <div class="space-y-2">
-        <div class="text-xs text-slate-400 flex justify-between">
-          <span>Freeform Display Arrangement (drag monitors to snap into any custom layout: L-shape, stacked, side-by-side)</span>
-        </div>
+    <!-- Modal 4: Physical Outputs & Display Arrangement -->
+    <BaseModal
+      :open="showOutputsModal"
+      title="Physical Outputs & Display Layout"
+      subtitle="Drag mapped monitors to arrange your wall topology (snap-to-grid) and toggle outputs"
+      size="4xl"
+      @close="showOutputsModal = false"
+    >
+      <div class="space-y-4 text-xs">
         <div
           ref="arrangeCanvasRef"
-          class="relative w-full h-64 rounded-lg border border-slate-800 bg-slate-950 overflow-hidden select-none"
+          class="relative w-full h-64 rounded-xl border border-white/10 bg-slate-950 overflow-hidden select-none shadow-inner"
         >
           <div
             v-for="o in (state.video_outputs || []).filter((x: any) => x.mapped)"
             :key="`arr-${o.id}`"
             @mousedown="startDragArrangeOutput($event, o)"
-            class="absolute rounded-lg border-2 border-indigo-400/70 bg-indigo-500/20 hover:bg-indigo-500/30 p-2 flex flex-col justify-between cursor-grab active:cursor-grabbing"
+            class="absolute rounded-xl border-2 border-indigo-400/70 bg-indigo-500/20 hover:bg-indigo-500/30 p-2.5 flex flex-col justify-between cursor-grab active:cursor-grabbing transition-colors"
             :style="{
               left: `${(o.x / Math.max(7680, wallWidth + 1920)) * 100}%`,
               top: `${(o.y / Math.max(3840, wallHeight + 1920)) * 100}%`,
@@ -1361,84 +1383,46 @@ onUnmounted(() => {
               height: `${(o.height / Math.max(3840, wallHeight + 1920)) * 100}%`,
             }"
           >
-            <div class="flex items-center justify-between text-xs font-semibold text-white">
+            <div class="flex items-center justify-between font-semibold text-white">
               <span>{{ o.name }}</span>
               <button @click.stop="o.mapped = false" class="text-slate-300 hover:text-rose-400 text-[11px]">✕</button>
             </div>
             <div class="text-[10px] font-mono text-indigo-200">({{ o.x }}, {{ o.y }})</div>
           </div>
         </div>
-      </div>
 
-      <!-- Visual Output Placement Grid -->
-      <div
-        class="grid gap-2 bg-slate-950/80 p-3 rounded-lg border border-slate-800"
-        :style="{ gridTemplateColumns: `repeat(${outputGrid.cols}, minmax(0, 1fr))` }"
-      >
-        <template v-for="r in outputGrid.rows" :key="`r-${r}`">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           <div
-            v-for="c in outputGrid.cols"
-            :key="`c-${r}-${c}`"
-            @dragover.prevent
-            @drop="onDropOutputOnGrid($event, c - 1, r - 1)"
-            class="h-24 rounded-lg border border-dashed flex flex-col items-center justify-center p-2 text-xs transition-colors"
-            :class="outputAtGridCell(c - 1, r - 1) ? 'border-indigo-500/60 bg-indigo-500/15' : 'border-slate-700 bg-slate-900/40'"
+            v-for="o in state.video_outputs"
+            :key="o.id"
+            class="rounded-xl border p-3 space-y-2 transition-colors"
+            :class="o.mapped ? 'border-indigo-500/40 bg-slate-950/80' : 'border-white/10 bg-slate-950/40'"
           >
-            <template v-if="outputAtGridCell(c - 1, r - 1)">
-              <div
-                draggable="true"
-                @dragstart="onDragOutput($event, outputAtGridCell(c - 1, r - 1))"
-                class="w-full h-full flex flex-col justify-between cursor-grab active:cursor-grabbing"
-              >
-                <div class="flex items-center justify-between">
-                  <span class="font-semibold text-white">{{ outputAtGridCell(c - 1, r - 1).name }}</span>
-                  <button
-                    @click="outputAtGridCell(c - 1, r - 1).mapped = false"
-                    class="text-slate-400 hover:text-rose-400 text-[11px]"
-                    title="Remove from wall"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <div class="text-[11px] text-slate-400">{{ outputAtGridCell(c - 1, r - 1).resolution || 'No Signal' }}</div>
-                <div class="text-[10px] font-mono text-indigo-300">({{ (c - 1) * 1920 }}, {{ (r - 1) * 1920 }})</div>
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="font-semibold text-white">{{ o.name }}</span>
+                <span class="text-[11px] text-slate-500 ml-2">{{ o.resolution || 'No Signal' }}</span>
               </div>
-            </template>
-            <template v-else>
-              <span class="text-slate-500">Drop Output</span>
-              <span class="text-[10px] font-mono text-slate-600">({{ (c - 1) * 1920 }}, {{ (r - 1) * 1920 }})</span>
-            </template>
-          </div>
-        </template>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
-        <div
-          v-for="o in state.video_outputs"
-          :key="o.id"
-          draggable="true"
-          @dragstart="onDragOutput($event, o)"
-          class="rounded-lg border p-3 space-y-2.5 cursor-grab active:cursor-grabbing"
-          :class="o.mapped ? 'border-indigo-500/40 bg-slate-950/80' : 'border-slate-800 bg-slate-950/40'"
-        >
-          <div class="flex items-center justify-between">
-            <div>
-              <span class="font-semibold text-white">{{ o.name }}</span>
-              <span class="text-[11px] text-slate-500 ml-2">{{ o.resolution || 'No Signal' }}</span>
+              <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                <input v-model="o.mapped" @change="onToggleOutputMapped(o)" type="checkbox" class="rounded border-slate-700 bg-slate-950" />
+                On Wall
+              </label>
             </div>
-            <label class="flex items-center gap-1.5 text-slate-300">
-              <input v-model="o.mapped" @change="onToggleOutputMapped(o)" type="checkbox" class="rounded border-slate-700 bg-slate-950" />
-              On Wall
-            </label>
-          </div>
-          <div v-if="o.mapped" class="grid grid-cols-4 gap-1.5">
-            <div><span class="text-[10px] text-slate-500">X</span><input v-model.number="o.x" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
-            <div><span class="text-[10px] text-slate-500">Y</span><input v-model.number="o.y" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
-            <div><span class="text-[10px] text-slate-500">W</span><input v-model.number="o.width" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
-            <div><span class="text-[10px] text-slate-500">H</span><input v-model.number="o.height" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
+            <div v-if="o.mapped" class="grid grid-cols-4 gap-1.5">
+              <div><span class="text-[10px] text-slate-500">X</span><input v-model.number="o.x" type="number" class="w-full rounded border border-white/10 bg-slate-900 px-1.5 py-1 text-white" /></div>
+              <div><span class="text-[10px] text-slate-500">Y</span><input v-model.number="o.y" type="number" class="w-full rounded border border-white/10 bg-slate-900 px-1.5 py-1 text-white" /></div>
+              <div><span class="text-[10px] text-slate-500">W</span><input v-model.number="o.width" type="number" class="w-full rounded border border-white/10 bg-slate-900 px-1.5 py-1 text-white" /></div>
+              <div><span class="text-[10px] text-slate-500">H</span><input v-model.number="o.height" type="number" class="w-full rounded border border-white/10 bg-slate-900 px-1.5 py-1 text-white" /></div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+      <template #footer>
+        <button @click="showOutputsModal = false" class="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:bg-white/5 transition-colors">Close</button>
+        <button @click="saveOutputsMapping(); showOutputsModal = false" class="flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-medium text-white transition-all active:scale-[0.98]">
+          <Save class="w-3.5 h-3.5" /> Save Output Mapping
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>

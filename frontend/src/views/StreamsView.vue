@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { CloudUpload, Pencil, Plus, RotateCw, Trash2, X } from 'lucide-vue-next'
+import { CloudUpload, Pencil, Plus, RotateCw, Trash2 } from 'lucide-vue-next'
+import BaseModal from '../components/BaseModal.vue'
 import { api } from '../lib/api'
 import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
@@ -158,65 +159,69 @@ onMounted(load)
       </div>
     </div>
 
-    <form v-if="showForm" @submit.prevent="saveStream" class="rounded-xl border border-indigo-500/40 bg-slate-900/90 p-5 space-y-4 text-xs">
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold text-white">{{ editingId !== null ? `Edit Stream (${draft.slug})` : 'New Stream' }}</h2>
-        <button type="button" @click="showForm = false" class="text-slate-400 hover:text-white"><X class="w-4 h-4" /></button>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div>
-          <label class="text-slate-400 block mb-1">Slug (RTSP path)</label>
-          <input v-model="draft.slug" :disabled="editingId !== null" placeholder="e.g. driveway-hd" required class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white disabled:opacity-50" />
+    <BaseModal
+      :open="showForm"
+      :title="editingId !== null ? `Edit Stream (${draft.slug})` : 'New Stream'"
+      subtitle="Configure RTSP / HLS restream source, audio transcoding, and bitrate"
+      size="2xl"
+      @close="showForm = false"
+    >
+      <form id="stream-form" @submit.prevent="saveStream" class="space-y-4 text-xs">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label class="text-slate-400 block mb-1">Slug (RTSP path)</label>
+            <input v-model="draft.slug" :disabled="editingId !== null" placeholder="e.g. driveway-hd" required class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white disabled:opacity-50" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Display Name</label>
+            <input v-model="draft.name" placeholder="Driveway Restream" required class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Audio Mode</label>
+            <select v-model="draft.audio_mode" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white">
+              <option value="none">No Audio</option>
+              <option value="pcm_mulaw">G.711u (Hikvision Native)</option>
+              <option value="aac">AAC-LC</option>
+              <option value="copy">Copy</option>
+            </select>
+          </div>
+          <div class="md:col-span-2">
+            <label class="text-slate-400 block mb-1">Source URL (RTSP / HLS / HTTP)</label>
+            <input v-model="draft.source_url" placeholder="rtsp://... or https://...m3u8" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Video Bitrate</label>
+            <input v-model="draft.video_bitrate" placeholder="2500k" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Overlay Text (optional)</label>
+            <input v-model="draft.overlay_text" placeholder="Custom label" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Subtitle Y Offset (px)</label>
+            <input v-model.number="draft.subtitle_y_offset" type="number" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-white" />
+          </div>
+          <div class="flex items-center gap-2 pt-5">
+            <input v-model="draft.subtitles_enabled" type="checkbox" class="rounded border-slate-700 bg-slate-950" />
+            <span class="text-slate-300">Burn-in Subtitles (BBC HLS)</span>
+          </div>
         </div>
-        <div>
-          <label class="text-slate-400 block mb-1">Display Name</label>
-          <input v-model="draft.name" placeholder="Driveway Restream" required class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
-        </div>
-        <div>
-          <label class="text-slate-400 block mb-1">Audio Mode</label>
-          <select v-model="draft.audio_mode" class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white">
-            <option value="none">No Audio</option>
-            <option value="pcm_mulaw">G.711u (Hikvision Native)</option>
-            <option value="aac">AAC-LC</option>
-            <option value="copy">Copy</option>
-          </select>
-        </div>
-        <div class="md:col-span-2">
-          <label class="text-slate-400 block mb-1">Source URL (RTSP / HLS / HTTP)</label>
-          <input v-model="draft.source_url" placeholder="rtsp://... or https://...m3u8" class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
-        </div>
-        <div>
-          <label class="text-slate-400 block mb-1">Video Bitrate</label>
-          <input v-model="draft.video_bitrate" placeholder="2500k" class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
-        </div>
-        <div>
-          <label class="text-slate-400 block mb-1">Overlay Text (optional)</label>
-          <input v-model="draft.overlay_text" placeholder="Custom label" class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
-        </div>
-        <div>
-          <label class="text-slate-400 block mb-1">Subtitle Y Offset (px)</label>
-          <input v-model.number="draft.subtitle_y_offset" type="number" class="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
-        </div>
-        <div class="flex items-center gap-2 pt-5">
-          <input v-model="draft.subtitles_enabled" type="checkbox" class="rounded border-slate-700 bg-slate-950" />
-          <span class="text-slate-300">Burn-in Subtitles (BBC HLS)</span>
-        </div>
-      </div>
-      <div class="flex justify-end gap-2">
-        <button type="button" @click="showForm = false" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300">Cancel</button>
-        <button type="submit" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-1.5 font-medium text-white">
+      </form>
+      <template #footer>
+        <button type="button" @click="showForm = false" class="rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-300 hover:bg-white/5 transition-colors">Cancel</button>
+        <button type="submit" form="stream-form" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-medium text-white transition-all active:scale-[0.98]">
           {{ editingId !== null ? 'Save Changes' : 'Create Stream' }}
         </button>
-      </div>
-    </form>
+      </template>
+    </BaseModal>
 
-    <div class="grid grid-cols-1 gap-3">
-      <div v-for="s in streams" :key="s.id" class="rounded-xl border border-slate-800 bg-slate-900/60 p-4 flex flex-wrap items-center justify-between gap-4">
+    <TransitionGroup name="list" tag="div" class="grid grid-cols-1 gap-3">
+      <div v-for="s in streams" :key="s.id" class="rounded-2xl border border-white/[0.07] bg-slate-900/60 hover:bg-slate-900/85 hover:border-white/15 backdrop-blur-sm p-4 flex flex-wrap items-center justify-between gap-4 transition-all">
         <div class="min-w-0">
-          <div class="flex items-center gap-2.5">
-            <span class="h-2.5 w-2.5 rounded-full" :class="s.ready ? 'bg-emerald-400' : 'bg-slate-600'" />
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <span class="h-2.5 w-2.5 rounded-full" :class="s.ready ? 'bg-emerald-400 shadow-sm shadow-emerald-400/50' : 'bg-slate-600'" />
             <span class="font-semibold text-white">{{ s.name }}</span>
-            <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">{{ s.kind }}</span>
+            <span class="text-[11px] px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-slate-300">{{ s.kind }}</span>
             <span class="text-xs text-indigo-300 font-mono">rtsp://172.16.0.155:554/{{ s.slug }}</span>
           </div>
           <div class="text-xs text-slate-400 mt-1">
@@ -224,24 +229,24 @@ onMounted(load)
           </div>
         </div>
         <div class="flex items-center gap-2">
-          <button @click="openEdit(s)" class="p-2 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800" title="Edit Stream">
+          <button @click="openEdit(s)" class="p-2 rounded-xl border border-white/10 text-slate-300 hover:bg-white/10 transition-colors" title="Edit Stream">
             <Pencil class="w-3.5 h-3.5" />
           </button>
           <button
             @click="toggleEnabled(s)"
-            class="rounded-lg px-3 py-1.5 text-xs font-medium"
-            :class="s.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'"
+            class="rounded-xl px-3 py-1.5 text-xs font-medium transition-all active:scale-[0.98]"
+            :class="s.enabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/5 text-slate-400 border border-white/10'"
           >
             {{ s.enabled ? 'Enabled' : 'Disabled' }}
           </button>
-          <button @click="restart(s.id)" class="p-2 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800" title="Restart">
+          <button @click="restart(s.id)" class="p-2 rounded-xl border border-white/10 text-slate-300 hover:bg-white/10 transition-colors" title="Restart">
             <RotateCw class="w-3.5 h-3.5" />
           </button>
-          <button @click="remove(s.id)" class="p-2 rounded-lg border border-slate-700 text-rose-400 hover:bg-slate-800" title="Delete">
+          <button @click="remove(s.id)" class="p-2 rounded-xl border border-white/10 text-rose-400 hover:bg-rose-500/15 transition-colors" title="Delete">
             <Trash2 class="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
-    </div>
+    </TransitionGroup>
   </div>
 </template>
