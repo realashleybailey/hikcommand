@@ -175,6 +175,13 @@ function snapPreset(preset: 'hdmi1' | 'hdmi3' | 'trq' | 'hidden3') {
   if (preset === 'hidden3') Object.assign(editForm.value, { x: 1920, y: 0, width: 288, height: 288 })
 }
 
+async function quickChangeGrid(w: any, newMode: number) {
+  selectWindow(w, 1)
+  if (!editForm.value) return
+  editForm.value.window_mode = newMode
+  await applyWindowEdit()
+}
+
 async function applyWindowEdit() {
   if (!editForm.value) return
   errMsg.value = ''
@@ -640,14 +647,27 @@ onUnmounted(() => {
           <!-- Draggable Window Header Bar -->
           <div
             @mousedown="startMove($event, w)"
-            @click.stop
-            class="h-6 bg-slate-900/95 border-b border-slate-700/80 px-2 flex items-center justify-between text-[11px] cursor-grab active:cursor-grabbing"
+            @click.stop="selectWindow(w, 1)"
+            class="h-6 bg-slate-900/95 border-b border-slate-700/80 px-2 flex items-center justify-between gap-1 text-[11px] cursor-grab active:cursor-grabbing"
           >
-            <span class="font-medium text-indigo-200 truncate">Win {{ w.id }} ({{ gridCols(w.window_mode) }}×{{ gridCols(w.window_mode) }})</span>
-            <Lock v-if="isProtectedWindow(w)" class="w-3 h-3 text-emerald-400 shrink-0" title="Protected (Announce / Audio)" />
-            <button v-else @click.stop="removeWindow(w.id)" class="text-rose-400 hover:text-rose-300" title="Close window">
-              <Trash2 class="w-3 h-3" />
-            </button>
+            <span class="font-medium text-indigo-200 truncate">Win {{ w.id }}</span>
+            <div class="flex items-center gap-1.5 shrink-0" @mousedown.stop @click.stop>
+              <select
+                :value="Number(w.window_mode || 1)"
+                @change="quickChangeGrid(w, Number(($event.target as HTMLSelectElement).value))"
+                class="rounded bg-slate-800 border border-slate-700 text-[10px] text-slate-200 px-1 py-0.5 focus:outline-none"
+                title="Change window split grid"
+              >
+                <option :value="1">1×1</option>
+                <option :value="4">2×2</option>
+                <option :value="9">3×3</option>
+                <option :value="16">4×4</option>
+              </select>
+              <Lock v-if="isProtectedWindow(w)" class="w-3 h-3 text-emerald-400 shrink-0" title="Protected (Announce / Audio)" />
+              <button v-else @click.stop="removeWindow(w.id)" class="text-rose-400 hover:text-rose-300" title="Close window">
+                <Trash2 class="w-3 h-3" />
+              </button>
+            </div>
           </div>
 
           <!-- Sub-window Grid (Drop Targets + Draggable) -->
