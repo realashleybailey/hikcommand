@@ -3,6 +3,7 @@ import re
 import time
 from typing import Any
 from urllib.parse import urlparse
+import httpx
 from fastapi import WebSocket
 from ..config import DATA_DIR, FFMPEG_BIN
 from .decoder_client import decoder_client
@@ -93,6 +94,25 @@ class PreviewHub:
                             last_mtime = st.st_mtime_ns
                             await self._broadcast(ch, card_path.read_bytes())
                         await asyncio.sleep(1.0)
+                    continue
+
+                # Hikvision NVR channels use proprietary H.264+ over RTSP; stream hardware JPEGs via ISAPI keep-alive
+                m = re.search(r"/Streaming/Channels/(\d+)", url, re.IGNORECASE)
+                if m and parsed.hostname and parsed.username is not None:
+                    ch_num = m.group(1)
+                    snap_url = f"http://{parsed.hostname}/ISAPI/Streaming/channels/{ch_num}/picture"
+                    auth = httpx.DigestAuth(parsed.username, parsed.password or "")
+                    async with httpx.AsyncClient(auth=auth, timeout=4.0) as client:
+                        while self._subscriber_count(ch) > 0:
+                            t0 = time.monotonic()
+                            try:
+                                resp = await client.get(snap_url)
+                                if resp.status_code == 200 and resp.content:
+                                    await self._broadcast(ch, resp.content)
+                            except Exception:
+                                await asyncio.sleep(0.5)
+                            elapsed = time.monotonic() - t0
+                            await asyncio.sleep(max(0.05, 0.3 - elapsed))
                     continue
 
                 rtsp_url = re.sub(r"^rtsp://172\.16\.0\.155(?::554)?/", "rtsp://127.0.0.1:554/", url)
