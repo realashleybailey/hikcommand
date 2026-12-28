@@ -10,6 +10,7 @@ import {
   Cpu,
   Globe,
   Layers,
+  Lightbulb,
   Monitor,
   Pencil,
   Play,
@@ -21,6 +22,8 @@ import {
   Volume2,
 } from 'lucide-vue-next'
 import BaseModal from '../components/BaseModal.vue'
+import TowerLightGraphic from '../components/TowerLightGraphic.vue'
+import TowerLightModal from '../components/TowerLightModal.vue'
 import { api } from '../lib/api'
 import { cloneValue, useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
@@ -31,6 +34,7 @@ const cache = useCacheStore()
 const rules = ref<any[]>([])
 const decoderStreams = ref<any[]>([])
 const showWizard = ref(false)
+const showTowerModal = ref(false)
 const wizardStep = ref<1 | 2 | 3>(1)
 const editingId = ref<number | null>(null)
 
@@ -58,6 +62,7 @@ const ACTION_TYPES = [
   { value: 'decoder.open_popup', label: 'Decoder Popup Window', icon: Monitor },
   { value: 'decoder.close_popup', label: 'Close Popup Window', icon: Monitor },
   { value: 'decoder.load_scene', label: 'Recall Decoder Scene', icon: Layers },
+  { value: 'light.set_state', label: 'Tower Light', icon: Lightbulb },
   { value: 'webhook.post', label: 'Webhook POST', icon: Globe },
 ]
 
@@ -203,6 +208,8 @@ function addAction(type: string) {
     draft.value.actions.push({ type, key: 'doorbell' })
   } else if (type === 'decoder.load_scene') {
     draft.value.actions.push({ type, scene_id: 1 })
+  } else if (type === 'light.set_state') {
+    draft.value.actions.push({ type, switch: 'Red', state: 'turn_on', duration_sec: 10 })
   } else if (type === 'webhook.post') {
     draft.value.actions.push({ type, url: 'https://' })
   }
@@ -232,6 +239,7 @@ function summarizeActions(actionsJson: string): string[] {
       }
       if (a.type === 'decoder.close_popup') return `Close Popup (${a.key})`
       if (a.type === 'decoder.load_scene') return `Scene ${a.scene_id}`
+      if (a.type === 'light.set_state') return a.switch ? `Tower ${a.switch} (${a.state || 'turn_on'})` : `Tower ${a.button || 'Health OK'}`
       if (a.type === 'webhook.post') return `Webhook`
       return a.type
     })
@@ -341,9 +349,14 @@ onMounted(load)
         <h1 class="text-2xl font-semibold text-white">Automations &amp; Rules</h1>
         <p class="text-sm text-slate-400">Visual rule builder for doorbell, AX PRO alarm, Proxmox &amp; decoder actions</p>
       </div>
-      <button @click="openNew" class="flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2.5 text-xs font-medium text-white transition-all active:scale-[0.98]">
-        <Plus class="w-4 h-4" /> New Rule Wizard
-      </button>
+      <div class="flex items-center gap-2">
+        <button @click="showTowerModal = true" class="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-900/80 hover:bg-slate-800 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition-all active:scale-[0.98]">
+          <Lightbulb class="w-4 h-4 text-emerald-400" /> Tower Light Test
+        </button>
+        <button @click="openNew" class="flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2.5 text-xs font-medium text-white transition-all active:scale-[0.98]">
+          <Plus class="w-4 h-4" /> New Rule Wizard
+        </button>
+      </div>
     </div>
 
     <!-- 3-Step Visual Rule Builder Wizard Modal -->
@@ -566,6 +579,61 @@ onMounted(load)
               </select>
             </template>
 
+            <!-- Action: light.set_state (Interactive Tower Light Graphic!) -->
+            <template v-else-if="act.type === 'light.set_state'">
+              <div class="flex flex-col sm:flex-row items-center gap-4">
+                <div class="p-3 rounded-xl border border-white/10 bg-slate-900/80 shrink-0">
+                  <TowerLightGraphic
+                    compact
+                    :selected="act.switch || ''"
+                    :red="act.switch === 'Red' && act.state !== 'turn_off'"
+                    :amber="act.switch === 'Amber' && act.state !== 'turn_off'"
+                    :green="act.switch === 'Green' && act.state !== 'turn_off'"
+                    :buzzer="act.switch === 'Buzzer' && act.state !== 'turn_off'"
+                    @select="(seg) => { delete act.button; act.switch = seg; act.state = act.state || 'turn_on' }"
+                  />
+                </div>
+                <div class="flex-1 w-full space-y-3">
+                  <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Click Tower Segment Above or Pick Preset</label>
+                    <div class="flex flex-wrap gap-1.5">
+                      <button
+                        v-for="s in (['turn_on', 'turn_off', 'toggle'] as const)"
+                        :key="s"
+                        type="button"
+                        @click="act.switch = act.switch || 'Red'; delete act.button; act.state = s"
+                        class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-all"
+                        :class="act.switch && act.state === s ? 'border-indigo-500 bg-indigo-600 text-white' : 'border-white/10 bg-slate-900 text-slate-300'"
+                      >
+                        {{ s === 'turn_on' ? 'Turn On' : s === 'turn_off' ? 'Turn Off' : 'Toggle' }}
+                      </button>
+                    </div>
+                  </div>
+                  <div v-if="act.switch && act.state === 'turn_on'" class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="text-[11px] text-slate-400 block mb-1">Auto-Off (sec, 0=stay)</label>
+                      <input v-model.number="act.duration_sec" type="number" min="0" class="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-white" />
+                    </div>
+                  </div>
+                  <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Or Trigger ESPHome Preset Button</label>
+                    <div class="flex flex-wrap gap-1.5">
+                      <button
+                        v-for="btn in ['Self Test', 'Health OK', 'Health Warn', 'Health Crit']"
+                        :key="btn"
+                        type="button"
+                        @click="delete act.switch; delete act.state; act.button = btn"
+                        class="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-all"
+                        :class="act.button === btn ? 'border-indigo-500 bg-indigo-600 text-white' : 'border-white/10 bg-slate-900 text-slate-300'"
+                      >
+                        {{ btn }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+
             <!-- Action: webhook.post -->
             <template v-else-if="act.type === 'webhook.post'">
               <input v-model="act.url" placeholder="https://example.com/webhook" class="w-full font-mono rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" />
@@ -651,5 +719,7 @@ onMounted(load)
         </div>
       </div>
     </TransitionGroup>
+
+    <TowerLightModal :open="showTowerModal" @close="showTowerModal = false" />
   </div>
 </template>

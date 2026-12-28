@@ -3,7 +3,7 @@ import json
 import re
 import time
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -696,6 +696,51 @@ async def update_integration(key: str, body: dict[str, Any], user: User = Depend
     elif key == "proxmox":
         await proxmox_poller.poll_once()
     return {"ok": True}
+
+
+class TowerLightControlBody(BaseModel):
+    kind: str = "switch"  # switch | button
+    target: str           # Red | Amber | Green | Buzzer | Self Test | Health OK | Health Warn | Health Crit
+    action: str = "toggle"  # turn_on | turn_off | toggle | press
+
+
+def _tower_light_url(session: Session) -> str:
+    row = session.get(IntegrationSetting, "tower_light")
+    cfg = json.loads(row.value_json) if row else {}
+    return (cfg.get("url") or "http://192.168.0.4").rstrip("/")
+
+
+@router.get("/tower-light/state")
+async def get_tower_light_state(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    base = _tower_light_url(session)
+    parts = ["Red", "Amber", "Green", "Buzzer"]
+    try:
+        async with httpx.AsyncClient(timeout=2.5) as client:
+            resps = await asyncio.gather(*(client.get(f"{base}/switch/{p}") for p in parts))
+        states = {}
+        for p, r in zip(parts, resps):
+            if r.status_code == 200:
+                states[p.lower()] = bool(r.json().get("value", False))
+            else:
+                states[p.lower()] = False
+        return {"online": True, "url": base, **states}
+    except Exception as exc:
+        return {"online": False, "url": base, "error": str(exc), "red": False, "amber": False, "green": False, "buzzer": False}
+
+
+@router.post("/tower-light/control")
+async def control_tower_light(body: TowerLightControlBody, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    base = _tower_light_url(session)
+    if body.kind == "button":
+        endpoint = f"{base}/button/{quote(body.target)}/press"
+    else:
+        act = body.action if body.action in ("turn_on", "turn_off", "toggle") else "toggle"
+        endpoint = f"{base}/switch/{quote(body.target)}/{act}"
+    async with httpx.AsyncClient(timeout=3.5) as client:
+        resp = await client.post(endpoint)
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=502, detail=f"Tower light HTTP {resp.status_code}")
+    return await get_tower_light_state(user=user, session=session)
 
 
 @router.get("/zones")

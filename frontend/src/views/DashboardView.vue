@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Bell, Cpu, Radio, ShieldAlert, Volume2 } from 'lucide-vue-next'
+import { Bell, Cpu, Lightbulb, Radio, ShieldAlert, Volume2 } from 'lucide-vue-next'
+import TowerLightModal from '../components/TowerLightModal.vue'
 import { api } from '../lib/api'
 import { useCacheStore } from '../stores/cache'
 import { useToastStore } from '../stores/toast'
@@ -10,6 +11,7 @@ const cache = useCacheStore()
 
 const overview = ref<any>(null)
 const events = ref<any[]>([])
+const showTowerModal = ref(false)
 let ws: WebSocket | null = null
 
 async function load(force = false) {
@@ -71,6 +73,9 @@ onUnmounted(() => {
         <p class="text-sm text-slate-400">Live telemetry, receivers, and automation event stream</p>
       </div>
       <div class="flex items-center gap-2">
+        <button @click="showTowerModal = true" class="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900/80 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition-all active:scale-[0.98]">
+          <Lightbulb class="w-3.5 h-3.5 text-emerald-400" /> Tower Light
+        </button>
         <button @click="testDoorbell" class="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900/80 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition-all active:scale-[0.98]">
           <Bell class="w-3.5 h-3.5 text-amber-400" /> Test Doorbell
         </button>
@@ -150,5 +155,7 @@ onUnmounted(() => {
         </TransitionGroup>
       </div>
     </div>
+
+    <TowerLightModal :open="showTowerModal" @close="showTowerModal = false" />
   </div>
 </template>

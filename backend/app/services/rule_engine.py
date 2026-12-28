@@ -1,6 +1,8 @@
+import asyncio
 import json
 import time
 from typing import Any
+from urllib.parse import quote
 import httpx
 from sqlmodel import Session, select
 from ..db import engine
@@ -83,9 +85,28 @@ class RuleEngine:
                 with Session(engine) as session:
                     row = session.get(IntegrationSetting, "tower_light")
                     cfg = json.loads(row.value_json) if row else {"url": "http://192.168.0.4"}
-                button = act.get("button", "Health%20OK")
-                async with httpx.AsyncClient(timeout=4.0) as client:
-                    await client.post(f"{cfg['url'].rstrip('/')}/button/{button}/press")
+                base = (cfg.get("url") or "http://192.168.0.4").rstrip("/")
+                switch_name = act.get("switch")
+                if switch_name:
+                    sw_state = act.get("state", "turn_on")
+                    if sw_state not in ("turn_on", "turn_off", "toggle"):
+                        sw_state = "turn_on"
+                    async with httpx.AsyncClient(timeout=4.0) as client:
+                        await client.post(f"{base}/switch/{quote(str(switch_name))}/{sw_state}")
+                    dur = float(act.get("duration_sec", 0) or 0)
+                    if dur > 0 and sw_state == "turn_on":
+                        async def _auto_off(b=base, sw=str(switch_name), d=dur):
+                            await asyncio.sleep(d)
+                            try:
+                                async with httpx.AsyncClient(timeout=4.0) as c:
+                                    await c.post(f"{b}/switch/{quote(sw)}/turn_off")
+                            except Exception:
+                                pass
+                        asyncio.create_task(_auto_off())
+                else:
+                    button = quote(str(act.get("button", "Health OK")).replace("%20", " "))
+                    async with httpx.AsyncClient(timeout=4.0) as client:
+                        await client.post(f"{base}/button/{button}/press")
             elif atype == "webhook.post":
                 url = act.get("url", "")
                 if url:
