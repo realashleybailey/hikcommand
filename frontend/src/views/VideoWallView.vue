@@ -49,6 +49,23 @@ const sourceMap = computed(() => {
 
 const selectedWindow = computed(() => (state.value.windows || []).find((w: any) => w.id === selectedWinId.value) || null)
 
+const activeFeedTargets = computed(() => {
+  const list: { key: string; winId: string; subId: number; label: string }[] = []
+  for (const w of state.value.windows || []) {
+    const mode = Number(w.window_mode || 1)
+    for (let idx = 1; idx <= mode; idx++) {
+      const sw = (w.sub_windows || []).find((s: any) => Number(s.id) === idx)
+      list.push({
+        key: `${w.id}:${idx}`,
+        winId: String(w.id),
+        subId: idx,
+        label: `Win ${w.id} #${idx} — ${sourceLabel(sw)}`,
+      })
+    }
+  }
+  return list
+})
+
 function sourceLabel(sw: any): string {
   if (!sw) return 'Unassigned'
   if (sw.signalMode === 'video input' && sw.videoInputChannelID) {
@@ -342,6 +359,39 @@ async function removeWindow(id: string) {
   }
 }
 
+async function onSelectAudioTarget(out: any, targetKey: string) {
+  errMsg.value = ''
+  try {
+    if (!targetKey) {
+      await api(`/api/decoder/audio/${out.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: false,
+          wall_id: 1,
+          window_id: String(out.windowID || '0'),
+          sub_win_id: Number(out.subWinID || 1),
+        }),
+      })
+      msg.value = `Muted ${out.channelName}`
+    } else {
+      const [winId, subStr] = targetKey.split(':')
+      await api(`/api/decoder/audio/${out.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: true,
+          wall_id: 1,
+          window_id: winId,
+          sub_win_id: Number(subStr),
+        }),
+      })
+      msg.value = `Routed Win ${winId} #${subStr} audio to ${out.channelName}`
+    }
+    await load()
+  } catch (e: any) {
+    errMsg.value = `${out.channelName}: ${e.message} (make sure this HDMI output is mapped On Wall below)`
+  }
+}
+
 async function bindAudioToSelected(out: any, enable: boolean) {
   errMsg.value = ''
   try {
@@ -623,21 +673,30 @@ onUnmounted(() => {
       <div class="space-y-6">
         <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
           <h2 class="text-sm font-semibold text-white flex items-center gap-2">
-            <Volume2 class="w-4 h-4 text-emerald-400" /> HDMI Audio Outputs
+            <Volume2 class="w-4 h-4 text-emerald-400" /> Audio Outputs (Route Any Feed)
           </h2>
-          <div v-for="o in state.audio_outputs" :key="o.id" class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs">
-            <div>
-              <div class="font-medium text-slate-200">{{ o.channelName }}</div>
-              <div class="text-[11px] text-slate-500">{{ o.enabled ? `Win ${o.windowID} • Sub #${o.subWinID}` : 'Unbound' }}</div>
+          <div v-for="o in state.audio_outputs" :key="o.id" class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-2 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-medium text-slate-200">{{ o.channelName.replace('AUDIO_OUT_', 'HDMI ') }} Audio</span>
+              <div class="flex items-center gap-1.5">
+                <button @click="bindAudioToSelected(o, true)" class="rounded px-2 py-0.5 text-[11px] font-medium bg-indigo-600/80 hover:bg-indigo-500 text-white" title="Bind to currently selected cell">
+                  Bind #{{ selectedSubId }}
+                </button>
+                <button v-if="o.enabled" @click="bindAudioToSelected(o, false)" class="rounded px-1.5 py-0.5 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300" title="Mute">
+                  <VolumeX class="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <div class="flex items-center gap-1.5">
-              <button @click="bindAudioToSelected(o, true)" class="rounded px-2 py-1 text-[11px] font-medium bg-indigo-600/80 hover:bg-indigo-500 text-white">
-                Bind #{{ selectedSubId }}
-              </button>
-              <button v-if="o.enabled" @click="bindAudioToSelected(o, false)" class="rounded px-2 py-1 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300">
-                <VolumeX class="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <select
+              :value="o.enabled ? `${o.windowID}:${o.subWinID}` : ''"
+              @change="onSelectAudioTarget(o, ($event.target as HTMLSelectElement).value)"
+              class="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+            >
+              <option value="">Muted / Off</option>
+              <option v-for="t in activeFeedTargets" :key="t.key" :value="t.key">
+                {{ t.label }}
+              </option>
+            </select>
           </div>
         </div>
 
