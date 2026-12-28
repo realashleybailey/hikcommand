@@ -275,6 +275,20 @@ async function saveOutputsMapping() {
   }
 }
 
+function onToggleOutputMapped(o: any) {
+  if (o.mapped) {
+    const others = (state.value.video_outputs || []).filter((x: any) => x.mapped && x.id !== o.id)
+    const overlaps = others.some((x: any) => x.x === o.x && x.y === o.y)
+    if (overlaps) {
+      const maxRight = others.reduce((acc: number, x: any) => Math.max(acc, (x.x || 0) + (x.width || 1920)), 0)
+      o.x = maxRight
+      o.y = 0
+      o.width = 1920
+      o.height = 1920
+    }
+  }
+}
+
 // --- Pointer Drag-to-Move & Resize ---
 function startMove(e: MouseEvent, w: any) {
   if (e.button !== 0) return
@@ -746,7 +760,7 @@ onUnmounted(() => {
               <span class="text-[11px] text-slate-500 ml-2">{{ o.resolution || 'No Signal' }}</span>
             </div>
             <label class="flex items-center gap-1.5 text-slate-300">
-              <input v-model="o.mapped" type="checkbox" class="rounded border-slate-700 bg-slate-950" />
+              <input v-model="o.mapped" @change="onToggleOutputMapped(o)" type="checkbox" class="rounded border-slate-700 bg-slate-950" />
               On Wall
             </label>
           </div>

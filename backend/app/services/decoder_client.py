@@ -35,7 +35,12 @@ class DecoderClient:
         headers = {"Content-Type": "application/xml"} if body is not None else {}
         async with httpx.AsyncClient(auth=auth, timeout=15.0) as client:
             resp = await client.request(method, f"{base}{path}", content=body, headers=headers)
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                from fastapi import HTTPException
+                m = re.search(r"<subStatusCode>([^<]+)</subStatusCode>", resp.text)
+                s = re.search(r"<statusString>([^<]+)</statusString>", resp.text)
+                detail = f"Decoder {resp.status_code}: {s.group(1) if s else ''} ({m.group(1) if m else resp.text[:160]})"
+                raise HTTPException(status_code=400, detail=detail)
             return resp.text
 
     async def get_windows(self) -> list[dict[str, Any]]:
