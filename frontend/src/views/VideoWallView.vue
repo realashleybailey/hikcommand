@@ -14,6 +14,8 @@ const canvasRef = ref<HTMLElement | null>(null)
 const dragOverTarget = ref<string | null>(null)
 const editForm = ref<any>(null)
 const newForm = ref({ x: 0, y: 0, width: 1920, height: 1920, streaming_channel_id: 1, window_mode: 1 })
+const clickedEmpty = ref<{ x: number; y: number; width: number; height: number; outputName: string } | null>(null)
+const snapGuide = ref<{ x: number | null; y: number | null }>({ x: null, y: null })
 
 const wallWidth = computed(() => {
   const outs = (state.value.video_outputs || []).filter((o: any) => o.mapped)
@@ -320,19 +322,61 @@ function startResize(e: MouseEvent, w: any) {
   }
 }
 
+function getSnapTargets(excludeWinId: string) {
+  const xs = new Set<number>([0, wallWidth.value])
+  const ys = new Set<number>([0, wallHeight.value])
+  for (const o of (state.value.video_outputs || []).filter((x: any) => x.mapped)) {
+    xs.add(o.x)
+    xs.add(o.x + o.width / 2)
+    xs.add(o.x + o.width)
+    ys.add(o.y)
+    ys.add(o.y + o.height / 2)
+    ys.add(o.y + o.height)
+  }
+  for (const w of state.value.windows || []) {
+    if (w.id === excludeWinId) continue
+    xs.add(w.x)
+    xs.add(w.x + w.width)
+    ys.add(w.y)
+    ys.add(w.y + w.height)
+  }
+  return { xs: [...xs], ys: [...ys] }
+}
+
+function snapCoord(val: number, targets: number[], threshold = 70): { val: number; snapped: number | null } {
+  for (const t of targets) {
+    if (Math.abs(val - t) <= threshold) return { val: Math.round(t), snapped: Math.round(t) }
+  }
+  return { val: Math.round(val / 20) * 20, snapped: null }
+}
+
 function onPointerMove(e: MouseEvent) {
   if (!interaction.value || !canvasRef.value) return
   const rect = canvasRef.value.getBoundingClientRect()
   const dx = ((e.clientX - interaction.value.startX) / rect.width) * wallWidth.value
   const dy = ((e.clientY - interaction.value.startY) / rect.height) * wallHeight.value
   const w = interaction.value.win
+  const { xs, ys } = getSnapTargets(w.id)
 
   if (interaction.value.mode === 'move') {
-    w.x = Math.max(0, Math.min(wallWidth.value - w.width, Math.round((interaction.value.origX + dx) / 20) * 20))
-    w.y = Math.max(0, Math.min(wallHeight.value - w.height, Math.round((interaction.value.origY + dy) / 20) * 20))
+    const rawX = Math.max(0, Math.min(wallWidth.value - w.width, interaction.value.origX + dx))
+    const rawY = Math.max(0, Math.min(wallHeight.value - w.height, interaction.value.origY + dy))
+    const sx = snapCoord(rawX, xs)
+    const sxRight = snapCoord(rawX + w.width, xs)
+    const sy = snapCoord(rawY, ys)
+    const syBot = snapCoord(rawY + w.height, ys)
+
+    w.x = sx.snapped !== null ? sx.val : (sxRight.snapped !== null ? sxRight.val - w.width : sx.val)
+    w.y = sy.snapped !== null ? sy.val : (syBot.snapped !== null ? syBot.val - w.height : sy.val)
+    snapGuide.value = { x: sx.snapped ?? sxRight.snapped, y: sy.snapped ?? syBot.snapped }
   } else {
-    w.width = Math.max(288, Math.min(wallWidth.value - w.x, Math.round((interaction.value.origW + dx) / 20) * 20))
-    w.height = Math.max(288, Math.min(wallHeight.value - w.y, Math.round((interaction.value.origH + dy) / 20) * 20))
+    const rawW = Math.max(288, Math.min(wallWidth.value - w.x, interaction.value.origW + dx))
+    const rawH = Math.max(288, Math.min(wallHeight.value - w.y, interaction.value.origH + dy))
+    const sxEnd = snapCoord(w.x + rawW, xs)
+    const syEnd = snapCoord(w.y + rawH, ys)
+    w.width = Math.max(288, sxEnd.val - w.x)
+    w.height = Math.max(288, syEnd.val - w.y)
+    snapGuide.value = { x: sxEnd.snapped, y: syEnd.snapped }
   }
   if (editForm.value && editForm.value.id === w.id) {
     editForm.value.x = w.x
@@ -346,9 +390,31 @@ async function onPointerUp() {
   if (!interaction.value) return
   const cur = interaction.value
   interaction.value = null
+  snapGuide.value = { x: null, y: null }
   if (cur.win.x !== cur.origX || cur.win.y !== cur.origY || cur.win.width !== cur.origW || cur.win.height !== cur.origH) {
     await applyWindowEdit()
   }
+}
+
+function onClickEmptyCanvas(e: MouseEvent) {
+  if (!canvasRef.value) return
+  const rect = canvasRef.value.getBoundingClientRect()
+  const clickX = ((e.clientX - rect.left) / rect.width) * wallWidth.value
+  const clickY = ((e.clientY - rect.top) / rect.height) * wallHeight.value
+  const outs = (state.value.video_outputs || []).filter((o: any) => o.mapped)
+  const hit = outs.find((o: any) => clickX >= o.x && clickX <= o.x + o.width && clickY >= o.y && clickY <= o.y + o.height)
+  const target = hit
+    ? { x: hit.x, y: hit.y, width: hit.width, height: hit.height, outputName: hit.name }
+    : { x: Math.floor(clickX / 1920) * 1920, y: Math.floor(clickY / 1920) * 1920, width: 1920, height: 1920, outputName: 'Wall Region' }
+  clickedEmpty.value = target
+  Object.assign(newForm.value, { x: target.x, y: target.y, width: target.width, height: target.height })
+}
+
+async function createGridInRegion(mode: number) {
+  if (!clickedEmpty.value) return
+  newForm.value.window_mode = mode
+  await addWindow()
+  clickedEmpty.value = null
 }
 
 async function addWindow() {
@@ -493,11 +559,15 @@ onUnmounted(() => {
       </div>
       <div
         ref="canvasRef"
+        @click="onClickEmptyCanvas"
         @dragover.prevent
         @drop="onDropOnCanvas"
         class="relative w-full bg-slate-950 border border-slate-800 rounded-lg overflow-hidden select-none"
         :style="{ aspectRatio: `${wallWidth} / ${wallHeight}` }"
       >
+        <!-- Magnetic Snap Guides -->
+        <div v-if="snapGuide.x !== null" class="absolute inset-y-0 w-px bg-emerald-400/80 z-50 pointer-events-none" :style="{ left: `${(snapGuide.x / wallWidth) * 100}%` }" />
+        <div v-if="snapGuide.y !== null" class="absolute inset-x-0 h-px bg-emerald-400/80 z-50 pointer-events-none" :style="{ top: `${(snapGuide.y / wallHeight) * 100}%` }" />
         <!-- Mapped Physical Output Outlines -->
         <div
           v-for="out in (state.video_outputs || []).filter((o: any) => o.mapped)"
@@ -528,6 +598,7 @@ onUnmounted(() => {
           <!-- Draggable Window Header Bar -->
           <div
             @mousedown="startMove($event, w)"
+            @click.stop
             class="h-6 bg-slate-900/95 border-b border-slate-700/80 px-2 flex items-center justify-between text-[11px] cursor-grab active:cursor-grabbing"
           >
             <span class="font-medium text-indigo-200 truncate">Win {{ w.id }} ({{ gridCols(w.window_mode) }}×{{ gridCols(w.window_mode) }})</span>
@@ -550,7 +621,7 @@ onUnmounted(() => {
               @dragover.prevent="dragOverTarget = `${w.id}:${idx}`"
               @dragleave="dragOverTarget = null"
               @drop="onDropOnCell($event, w, idx)"
-              @click="selectWindow(w, idx)"
+              @click.stop="selectWindow(w, idx)"
               class="border border-slate-800/90 p-1.5 flex flex-col justify-between cursor-pointer hover:bg-indigo-500/10 transition-colors overflow-hidden"
               :class="[
                 selectedWinId === w.id && selectedSubId === idx ? 'bg-indigo-500/20 border-indigo-400/70' : '',
@@ -583,6 +654,26 @@ onUnmounted(() => {
             title="Drag to resize"
           />
         </div>
+      </div>
+    </div>
+
+    <!-- Click-Empty-Space Quick Grid Builder -->
+    <div v-if="clickedEmpty" class="rounded-xl border border-indigo-500/50 bg-indigo-950/30 p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+      <div>
+        <div class="font-semibold text-white">Configure Grid on {{ clickedEmpty.outputName }} ({{ clickedEmpty.x }}, {{ clickedEmpty.y }} • {{ clickedEmpty.width }}×{{ clickedEmpty.height }})</div>
+        <div class="text-slate-400 mt-0.5">Pick a split layout to open immediately on this output</div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <select v-model.number="newForm.streaming_channel_id" class="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
+          <option v-for="src in (state.sources || []).filter((s: any) => s.signalMode === 'stream id')" :key="src.id" :value="Number(src.id)">
+            [{{ src.group }}] {{ src.name }}
+          </option>
+        </select>
+        <button @click="createGridInRegion(1)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">1×1 Full</button>
+        <button @click="createGridInRegion(4)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">2×2 Quad</button>
+        <button @click="createGridInRegion(9)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">3×3 Grid</button>
+        <button @click="createGridInRegion(16)" class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-medium text-white">4×4 Grid</button>
+        <button @click="clickedEmpty = null" class="rounded border border-slate-700 px-2.5 py-1.5 text-slate-300">Cancel</button>
       </div>
     </div>
 
@@ -733,6 +824,12 @@ onUnmounted(() => {
             <input v-model.number="newForm.y" type="number" placeholder="Y" class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
             <input v-model.number="newForm.width" type="number" placeholder="Width" class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
             <input v-model.number="newForm.height" type="number" placeholder="Height" class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
+            <select v-model.number="newForm.window_mode" class="col-span-2 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white">
+              <option :value="1">Split: 1×1 (Single)</option>
+              <option :value="4">Split: 2×2 (Quad)</option>
+              <option :value="9">Split: 3×3 (9-way)</option>
+              <option :value="16">Split: 4×4 (16-way)</option>
+            </select>
           </div>
           <button type="submit" class="w-full flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 py-2 font-medium text-white">
             <Plus class="w-3.5 h-3.5" /> Open Window
