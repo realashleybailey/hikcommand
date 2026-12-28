@@ -51,9 +51,7 @@ function onOidcLogin() {
   <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950/30">
     <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 backdrop-blur p-8 shadow-2xl">
       <div class="flex items-center gap-3 mb-6">
-        <div class="h-11 w-11 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-400">
-          <Lock class="w-5 h-5" />
-        </div>
+        <img src="/logo.png" alt="HikCommand" class="h-11 w-11 rounded-xl border border-white/15 shadow-lg shadow-indigo-500/20 object-cover" />
         <div>
           <h1 class="text-xl font-semibold text-white">HikCommand</h1>
           <p class="text-xs text-slate-400">Sign in to manage streams, video wall &amp; alerts</p>

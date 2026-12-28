@@ -100,9 +100,7 @@ async function handleLogout() {
     <!-- Sidebar -->
     <aside class="relative z-10 w-64 shrink-0 border-r border-white/[0.06] bg-slate-950/75 backdrop-blur-xl flex flex-col">
       <div class="px-5 py-5 border-b border-white/[0.06] flex items-center gap-3">
-        <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500/30 to-violet-500/20 border border-indigo-400/30 shadow-lg shadow-indigo-500/10 flex items-center justify-center text-indigo-300 font-bold text-sm">
-          HC
-        </div>
+        <img src="/logo.png" alt="HikCommand" class="h-9 w-9 rounded-xl border border-white/15 shadow-lg shadow-indigo-500/15 object-cover" />
         <div>
           <div class="font-semibold tracking-tight text-white">HikCommand</div>
           <div class="text-[11px] text-slate-400">Media &amp; Automation</div>
