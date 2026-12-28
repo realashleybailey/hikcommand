@@ -311,6 +311,7 @@ class DecoderClient:
                 m = mapped.get(oid)
                 outputs.append({
                     "id": oid,
+                    "wall_output_id": m["wall_output_id"] if m else None,
                     "name": f"{ptype} {port_id}",
                     "portType": ptype,
                     "portID": port_id,
@@ -328,21 +329,40 @@ class DecoderClient:
     async def set_wall_outputs(self, outputs: list[dict[str, Any]]) -> str:
         cfg = self._get_cfg()
         wall_id = cfg.get("wall_id", 1)
-        items = []
-        idx = 1
+        current = {o["id"]: o for o in await self.get_video_outputs() if o.get("mapped")}
+
         for o in outputs:
-            if not o.get("mapped"):
-                continue
-            items.append(
-                f'<WallOutput version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
-                f'<id>{idx}</id><outputID>{o["id"]}</outputID>'
-                f'<Rect><Coordinate><x>{int(o.get("x", 0))}</x><y>{int(o.get("y", 0))}</y></Coordinate>'
-                f'<width>{int(o.get("width", 1920))}</width><height>{int(o.get("height", 1920))}</height></Rect>'
-                f'</WallOutput>'
-            )
-            idx += 1
-        xml = f'<WallOutputList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">{"".join(items)}</WallOutputList>'
-        return await self._request("PUT", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/outputs", xml)
+            oid = str(o["id"])
+            cur = current.get(oid)
+            want_mapped = bool(o.get("mapped"))
+
+            if not want_mapped and cur and cur.get("wall_output_id") is not None:
+                await self._request("DELETE", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/outputs/{cur['wall_output_id']}")
+            elif want_mapped and not cur:
+                xml = (
+                    f'<WallOutput version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+                    f'<id></id><outputID>{oid}</outputID>'
+                    f'<Rect><Coordinate><x>{int(o.get("x", 0))}</x><y>{int(o.get("y", 0))}</y></Coordinate>'
+                    f'<width>{int(o.get("width", 1920))}</width><height>{int(o.get("height", 1920))}</height></Rect>'
+                    f'</WallOutput>'
+                )
+                await self._request("POST", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/outputs", xml)
+            elif want_mapped and cur and (
+                int(o.get("x", 0)) != cur["x"]
+                or int(o.get("y", 0)) != cur["y"]
+                or int(o.get("width", 1920)) != cur["width"]
+                or int(o.get("height", 1920)) != cur["height"]
+            ):
+                await self._request("DELETE", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/outputs/{cur['wall_output_id']}")
+                xml = (
+                    f'<WallOutput version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+                    f'<id></id><outputID>{oid}</outputID>'
+                    f'<Rect><Coordinate><x>{int(o.get("x", 0))}</x><y>{int(o.get("y", 0))}</y></Coordinate>'
+                    f'<width>{int(o.get("width", 1920))}</width><height>{int(o.get("height", 1920))}</height></Rect>'
+                    f'</WallOutput>'
+                )
+                await self._request("POST", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/outputs", xml)
+        return "ok"
 
     async def create_window(
         self,
