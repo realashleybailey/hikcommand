@@ -34,6 +34,9 @@ const wallHeight = computed(() => {
   return Math.max(1920, maxBottom)
 })
 
+// Physical HDMI outputs are 16:9 (1920x1080) while Hikvision's virtual wall grid uses 1920x1920 per output
+const visualHeight = computed(() => wallHeight.value * (9 / 16))
+
 // Pointer move / resize state
 const interaction = ref<{
   mode: 'move' | 'resize'
@@ -915,9 +918,9 @@ onUnmounted(() => {
             @drop="onDropOnCanvas"
             class="relative max-w-full max-h-full bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden select-none shadow-inner"
             :style="{
-              aspectRatio: `${wallWidth} / ${wallHeight}`,
-              height: wallWidth <= wallHeight ? '100%' : 'auto',
-              width: wallWidth > wallHeight ? '100%' : 'auto',
+              aspectRatio: `${wallWidth} / ${visualHeight}`,
+              height: wallWidth <= visualHeight ? '100%' : 'auto',
+              width: wallWidth > visualHeight ? '100%' : 'auto',
             }"
           >
         <!-- Magnetic Snap Guides -->
