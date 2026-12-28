@@ -132,6 +132,22 @@ class WindowCreateBody(BaseModel):
     window_mode: int = 1
 
 
+class SubWindowBody(BaseModel):
+    id: int
+    signalMode: str = "stream id"
+    streamingChannelID: Optional[str] = None
+    videoInputChannelID: Optional[str] = None
+
+
+class WindowUpdateBody(BaseModel):
+    x: int
+    y: int
+    width: int
+    height: int
+    window_mode: int = 1
+    sub_windows: list[SubWindowBody] = []
+
+
 class AudioSetBody(BaseModel):
     enabled: bool
     wall_id: int = 1
@@ -142,11 +158,23 @@ class AudioSetBody(BaseModel):
 @router.get("/decoder/state")
 async def get_decoder_state(user: User = Depends(get_current_user)):
     try:
-        windows = await decoder_client.get_windows()
-        audio = await decoder_client.get_audio_outputs()
-        return {"online": True, "windows": windows, "audio_outputs": audio}
+        windows, statuses, audio, sources, scenes = await asyncio.gather(
+            decoder_client.get_windows(),
+            decoder_client.get_window_statuses(),
+            decoder_client.get_audio_outputs(),
+            decoder_client.get_signal_sources(),
+            decoder_client.get_scenes(),
+        )
+        return {
+            "online": True,
+            "windows": windows,
+            "statuses": statuses,
+            "audio_outputs": audio,
+            "sources": sources,
+            "scenes": scenes,
+        }
     except Exception as exc:
-        return {"online": False, "error": str(exc), "windows": [], "audio_outputs": []}
+        return {"online": False, "error": str(exc), "windows": [], "statuses": {}, "audio_outputs": [], "sources": [], "scenes": []}
 
 
 @router.post("/decoder/windows")
@@ -155,6 +183,15 @@ async def create_decoder_window(body: WindowCreateBody, user: User = Depends(get
         body.x, body.y, body.width, body.height, body.streaming_channel_id, body.window_mode
     )
     return {"id": win_id}
+
+
+@router.put("/decoder/windows/{window_id}")
+async def update_decoder_window(window_id: str, body: WindowUpdateBody, user: User = Depends(get_current_user)):
+    await decoder_client.update_window(
+        window_id, body.x, body.y, body.width, body.height, body.window_mode,
+        [s.model_dump() for s in body.sub_windows],
+    )
+    return {"ok": True}
 
 
 @router.delete("/decoder/windows/{window_id}")

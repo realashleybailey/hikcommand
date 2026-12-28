@@ -95,6 +95,138 @@ class DecoderClient:
             outputs.append(item)
         return outputs
 
+    async def get_signal_sources(self) -> list[dict[str, Any]]:
+        sources: list[dict[str, Any]] = [
+            {"id": "2049", "name": "DVI-DVI_1 (Local Input)", "group": "Physical Input", "signalMode": "video input", "url": ""},
+            {"id": "2050", "name": "HDMI-HDMI_1 (Local Input)", "group": "Physical Input", "signalMode": "video input", "url": ""},
+        ]
+        try:
+            xml_text = await self._request("GET", "/ISAPI/DisplayDev/Video/streaming/channels")
+            root = ET.fromstring(xml_text)
+            for ch in root:
+                if _local_tag(ch.tag) != "StreamInputChannel":
+                    continue
+                sid = ""
+                name = ""
+                group = "Stream"
+                url = ""
+                for child in ch:
+                    t = _local_tag(child.tag)
+                    if t == "id":
+                        sid = child.text or ""
+                    elif t == "name":
+                        name = child.text or ""
+                    elif t == "group":
+                        group = child.text or "Stream"
+                for elem in ch.iter():
+                    if _local_tag(elem.tag) == "URL" and elem.text:
+                        url = elem.text
+                        break
+                if sid:
+                    sources.append({
+                        "id": sid,
+                        "name": name or f"Channel {sid}",
+                        "group": group,
+                        "signalMode": "stream id",
+                        "url": url,
+                    })
+        except Exception:
+            pass
+        return sources
+
+    async def get_window_statuses(self) -> dict[str, dict[int, dict[str, Any]]]:
+        cfg = self._get_cfg()
+        wall_id = cfg.get("wall_id", 1)
+        out: dict[str, dict[int, dict[str, Any]]] = {}
+        try:
+            xml_text = await self._request("GET", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/windows/status")
+            root = ET.fromstring(xml_text)
+            for w in root:
+                if _local_tag(w.tag) != "WindowStatus":
+                    continue
+                wid = ""
+                subs: dict[int, dict[str, Any]] = {}
+                for child in w:
+                    t = _local_tag(child.tag)
+                    if t == "id":
+                        wid = child.text or ""
+                    elif t == "SubWinStatusList":
+                        for sw in child:
+                            sid = 1
+                            sdata: dict[str, Any] = {}
+                            for sc in sw:
+                                st = _local_tag(sc.tag)
+                                if st == "id":
+                                    sid = int(sc.text or 1)
+                                elif st in ("isLinked", "isDecoding", "isDecodingEnabled"):
+                                    sdata[st] = sc.text == "true"
+                                elif st in ("imageWidth", "imageHeight", "videoFPS", "audioFPS", "streamRate"):
+                                    sdata[st] = int(sc.text or 0)
+                            subs[sid] = sdata
+                if wid:
+                    out[wid] = subs
+        except Exception:
+            pass
+        return out
+
+    async def get_scenes(self) -> list[dict[str, Any]]:
+        cfg = self._get_cfg()
+        wall_id = cfg.get("wall_id", 1)
+        scenes: list[dict[str, Any]] = []
+        try:
+            xml_text = await self._request("GET", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/scene")
+            root = ET.fromstring(xml_text)
+            for sc in root:
+                if _local_tag(sc.tag) != "WallScene":
+                    continue
+                sid = 1
+                name = ""
+                for child in sc:
+                    t = _local_tag(child.tag)
+                    if t == "id":
+                        sid = int(child.text or 1)
+                    elif t == "name":
+                        name = child.text or f"scene{sid:02d}"
+                scenes.append({"id": sid, "name": name})
+        except Exception:
+            pass
+        return scenes
+
+    async def update_window(
+        self,
+        window_id: str,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        window_mode: int,
+        sub_windows: list[dict[str, Any]],
+    ) -> str:
+        cfg = self._get_cfg()
+        wall_id = cfg.get("wall_id", 1)
+        sub_xml = []
+        for idx in range(1, window_mode + 1):
+            sw = next((s for s in sub_windows if int(s.get("id", 0)) == idx), None)
+            if sw and sw.get("signalMode") == "video input" and sw.get("videoInputChannelID"):
+                param = f'<signalMode>video input</signalMode><videoInputChannelID>{sw["videoInputChannelID"]}</videoInputChannelID>'
+            elif sw and sw.get("streamingChannelID"):
+                param = f'<signalMode>stream id</signalMode><streamingChannelID>{sw["streamingChannelID"]}</streamingChannelID>'
+            else:
+                param = '<signalMode>stream id</signalMode><streamingChannelID>0</streamingChannelID>'
+            sub_xml.append(f'<SubWindow><id>{idx}</id><SubWindowParam>{param}</SubWindowParam></SubWindow>')
+
+        xml = (
+            f'<WallWindow version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+            f'<id>{window_id}</id>'
+            f'<wndOperateMode>uniformCoordinate</wndOperateMode>'
+            f'<Rect><Coordinate><x>{x}</x><y>{y}</y></Coordinate><width>{width}</width><height>{height}</height></Rect>'
+            f'<windowMode>{window_mode}</windowMode>'
+            f'<wndShowMode>subWndMode</wndShowMode>'
+            f'<SubWindowList>{"".join(sub_xml)}</SubWindowList>'
+            f'</WallWindow>'
+        )
+        return await self._request("PUT", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/windows/{window_id}", xml)
+
     async def set_audio_output(self, channel_id: str, enabled: bool, wall_id: int = 1, window_id: str = "0", sub_win_id: int = 1) -> str:
         xml = (
             f'<AudioOutputChannel version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
