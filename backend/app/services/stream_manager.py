@@ -73,7 +73,7 @@ MASTER=$(curl -fsSL "$BASE_M3U8")
 VIDEO_REL=$(echo "$MASTER" | awk '/RESOLUTION=1280x720/{{getline; print; exit}}')
 [ -n "$VIDEO_REL" ] || VIDEO_REL=$(echo "$MASTER" | grep -E '\\.m3u8$' | tail -n 1)
 AUDIO_REL=$(echo "$MASTER" | sed -n 's/.*TYPE=AUDIO,URI="\\([^"]*\\)".*/\\1/p' | head -n 1)
-exec {FFMPEG_BIN} -hide_banner -loglevel warning -re -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -i "${{BASE_DIR}}/${{VIDEO_REL}}" -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -i "${{BASE_DIR}}/${{AUDIO_REL}}" -map 0:v:0 {sub_filter} -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -g {self.cfg.fps} -b:v {self.cfg.video_bitrate} {audio_args} -f rtsp -rtsp_transport tcp {rtsp_out}
+exec {FFMPEG_BIN} -hide_banner -loglevel warning -re -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -i "${{BASE_DIR}}/${{VIDEO_REL}}" -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -i "${{BASE_DIR}}/${{AUDIO_REL}}" -map 0:v:0 {sub_filter} -c:v libx264 -preset superfast -tune zerolatency -r {self.cfg.fps} -pix_fmt yuv420p -g {self.cfg.fps} -b:v {self.cfg.video_bitrate} {audio_args} -f rtsp -rtsp_transport tcp {rtsp_out}
 """
             runner.write_text(script, encoding="utf-8")
             os.chmod(runner, 0o755)
