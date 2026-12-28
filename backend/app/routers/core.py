@@ -1,0 +1,337 @@
+import asyncio
+import json
+from typing import Any, Optional
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
+from sqlmodel import Session, desc, select
+from ..auth import get_current_user
+from ..db import get_session
+from ..models import EventLog, IntegrationSetting, Rule, StreamConfig, User, ZoneMapping
+from ..services.adm_cid import adm_cid_server
+from ..services.announcer import announcer
+from ..services.decoder_client import decoder_client
+from ..services.doorbell import doorbell_service
+from ..services.event_bus import event_bus
+from ..services.proxmox_poller import proxmox_poller
+from ..services.stream_manager import stream_manager
+
+router = APIRouter(prefix="/api", tags=["HikCommand"])
+
+
+@router.get("/overview")
+async def get_overview(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    mtx = await stream_manager.get_mediamtx_paths()
+    streams = session.exec(select(StreamConfig)).all()
+    return {
+        "streams_total": len(streams),
+        "streams_online": sum(1 for s in streams if s.slug in mtx and mtx[s.slug].get("ready")),
+        "doorbell": {
+            "connected": doorbell_service.connected,
+            "last_error": doorbell_service.last_error,
+            "device_type": doorbell_service.device_type,
+        },
+        "adm_cid": {
+            "active_peers": list(adm_cid_server.active_peers),
+            "last_heartbeat": adm_cid_server.last_heartbeat,
+        },
+        "proxmox": proxmox_poller.latest,
+        "announcer": {
+            "started": announcer.started,
+            "history": list(announcer.history)[:10],
+        },
+    }
+
+
+# --- Streams ---
+
+class StreamBody(BaseModel):
+    slug: str
+    name: str
+    kind: str = "rtsp_restream"
+    enabled: bool = True
+    source_url: str = ""
+    audio_mode: str = "none"
+    subtitles_enabled: bool = False
+    subtitle_y_offset: int = 115
+    video_bitrate: str = "4000k"
+    fps: int = 25
+    overlay_text: str = ""
+    extra_json: str = "{}"
+
+
+@router.get("/streams")
+async def list_streams(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    mtx = await stream_manager.get_mediamtx_paths()
+    rows = session.exec(select(StreamConfig)).all()
+    out = []
+    for r in rows:
+        m = mtx.get(r.slug, {})
+        out.append({
+            **r.model_dump(),
+            "ready": bool(m.get("ready", False)),
+            "readers": len(m.get("readers", [])),
+            "bytes_received": m.get("bytesReceived", 0),
+            "tracks": m.get("tracks", []),
+        })
+    return out
+
+
+@router.post("/streams")
+async def create_stream(body: StreamBody, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    if session.exec(select(StreamConfig).where(StreamConfig.slug == body.slug)).first():
+        raise HTTPException(status_code=400, detail="Stream slug already exists")
+    row = StreamConfig(**body.model_dump())
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    await stream_manager.sync_from_db()
+    return row
+
+
+@router.put("/streams/{stream_id}")
+async def update_stream(stream_id: int, body: StreamBody, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(StreamConfig, stream_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Stream not found")
+    for k, v in body.model_dump().items():
+        setattr(row, k, v)
+    session.add(row)
+    session.commit()
+    await stream_manager.restart_stream(row.slug)
+    return row
+
+
+@router.post("/streams/{stream_id}/restart")
+async def restart_stream(stream_id: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(StreamConfig, stream_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Stream not found")
+    await stream_manager.restart_stream(row.slug)
+    return {"ok": True}
+
+
+@router.delete("/streams/{stream_id}")
+async def delete_stream(stream_id: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(StreamConfig, stream_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Stream not found")
+    session.delete(row)
+    session.commit()
+    await stream_manager.sync_from_db()
+    return {"ok": True}
+
+
+# --- Decoder / Video Wall ---
+
+class WindowCreateBody(BaseModel):
+    x: int = 0
+    y: int = 0
+    width: int = 1920
+    height: int = 1920
+    streaming_channel_id: int
+    window_mode: int = 1
+
+
+class AudioSetBody(BaseModel):
+    enabled: bool
+    wall_id: int = 1
+    window_id: str = "0"
+    sub_win_id: int = 1
+
+
+@router.get("/decoder/state")
+async def get_decoder_state(user: User = Depends(get_current_user)):
+    try:
+        windows = await decoder_client.get_windows()
+        audio = await decoder_client.get_audio_outputs()
+        return {"online": True, "windows": windows, "audio_outputs": audio}
+    except Exception as exc:
+        return {"online": False, "error": str(exc), "windows": [], "audio_outputs": []}
+
+
+@router.post("/decoder/windows")
+async def create_decoder_window(body: WindowCreateBody, user: User = Depends(get_current_user)):
+    win_id = await decoder_client.create_window(
+        body.x, body.y, body.width, body.height, body.streaming_channel_id, body.window_mode
+    )
+    return {"id": win_id}
+
+
+@router.delete("/decoder/windows/{window_id}")
+async def delete_decoder_window(window_id: str, user: User = Depends(get_current_user)):
+    await decoder_client.delete_window(window_id)
+    return {"ok": True}
+
+
+@router.put("/decoder/audio/{channel_id}")
+async def set_decoder_audio(channel_id: str, body: AudioSetBody, user: User = Depends(get_current_user)):
+    await decoder_client.set_audio_output(channel_id, body.enabled, body.wall_id, body.window_id, body.sub_win_id)
+    return {"ok": True}
+
+
+@router.post("/decoder/scenes/{scene_id}/save")
+async def save_decoder_scene(scene_id: int, user: User = Depends(get_current_user)):
+    await decoder_client.save_scene(scene_id)
+    return {"ok": True}
+
+
+@router.post("/decoder/scenes/{scene_id}/load")
+async def load_decoder_scene(scene_id: int, user: User = Depends(get_current_user)):
+    await decoder_client.load_scene(scene_id)
+    return {"ok": True}
+
+
+# --- Announcements ---
+
+class SpeakBody(BaseModel):
+    text: str
+    chime: bool = True
+
+
+@router.post("/announce")
+async def speak_announcement(body: SpeakBody, user: User = Depends(get_current_user)):
+    if not body.text.strip():
+        raise HTTPException(status_code=400, detail="Empty text")
+    announcer.speak(body.text.strip(), chime=body.chime)
+    await event_bus.emit("announce.speak", f"user:{user.username}", body.text.strip(), "info", {"chime": body.chime})
+    return {"status": "queued"}
+
+
+@router.get("/announce/history")
+def get_announce_history(user: User = Depends(get_current_user)):
+    return list(announcer.history)
+
+
+# --- Automations / Rules ---
+
+class RuleBody(BaseModel):
+    name: str
+    description: str = ""
+    enabled: bool = True
+    trigger_type: str
+    conditions_json: str = "{}"
+    cooldown_sec: float = 0.0
+    actions_json: str = "[]"
+
+
+@router.get("/rules")
+def list_rules(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    return session.exec(select(Rule)).all()
+
+
+@router.post("/rules")
+def create_rule(body: RuleBody, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = Rule(**body.model_dump())
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+@router.put("/rules/{rule_id}")
+def update_rule(rule_id: int, body: RuleBody, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(Rule, rule_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    for k, v in body.model_dump().items():
+        setattr(row, k, v)
+    session.add(row)
+    session.commit()
+    return row
+
+
+@router.delete("/rules/{rule_id}")
+def delete_rule(rule_id: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(Rule, rule_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    session.delete(row)
+    session.commit()
+    return {"ok": True}
+
+
+# --- Test Triggers ---
+
+class TestTriggerBody(BaseModel):
+    event_type: str
+    summary: str = "Manual test trigger"
+    payload: dict[str, Any] = {}
+
+
+@router.post("/triggers/fire")
+async def fire_test_trigger(body: TestTriggerBody, user: User = Depends(get_current_user)):
+    ev = await event_bus.emit(body.event_type, f"manual:{user.username}", body.summary, "info", body.payload)
+    return ev
+
+
+# --- Integrations & Zones ---
+
+@router.get("/integrations")
+def list_integrations(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    rows = session.exec(select(IntegrationSetting)).all()
+    return {r.key: json.loads(r.value_json) for r in rows}
+
+
+@router.put("/integrations/{key}")
+async def update_integration(key: str, body: dict[str, Any], user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.get(IntegrationSetting, key)
+    if not row:
+        row = IntegrationSetting(key=key)
+    row.value_json = json.dumps(body)
+    session.add(row)
+    session.commit()
+    if key == "adm_cid":
+        await adm_cid_server.restart()
+    elif key == "doorbell":
+        doorbell_service.restart(asyncio.get_running_loop())
+    elif key == "proxmox":
+        await proxmox_poller.poll_once()
+    return {"ok": True}
+
+
+@router.get("/zones")
+def list_zones(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    return session.exec(select(ZoneMapping).order_by(ZoneMapping.zone_number)).all()
+
+
+@router.put("/zones/{zone_number}")
+def upsert_zone(zone_number: int, body: dict[str, Any], user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    row = session.exec(select(ZoneMapping).where(ZoneMapping.zone_number == zone_number)).first()
+    if not row:
+        row = ZoneMapping(zone_number=zone_number, name=body.get("name", f"Zone {zone_number}"))
+    row.name = body.get("name", row.name)
+    row.area_name = body.get("area_name", row.area_name)
+    row.announce_enabled = bool(body.get("announce_enabled", True))
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+# --- Events & WebSocket ---
+
+@router.get("/events")
+def list_events(limit: int = 100, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    rows = session.exec(select(EventLog).order_by(desc(EventLog.id)).limit(limit)).all()
+    return [
+        {
+            "id": r.id,
+            "event_type": r.event_type,
+            "source": r.source,
+            "severity": r.severity,
+            "summary": r.summary,
+            "payload": json.loads(r.payload_json or "{}"),
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.websocket("/ws/events")
+async def ws_events(ws: WebSocket):
+    await event_bus.connect_ws(ws)
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        event_bus.disconnect_ws(ws)

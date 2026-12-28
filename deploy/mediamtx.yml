@@ -1,0 +1,5 @@
+rtspAddress: :554
+api: yes
+apiAddress: 127.0.0.1:9997
+paths:
+  all_others:
