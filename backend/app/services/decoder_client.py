@@ -246,18 +246,123 @@ class DecoderClient:
         )
         return await self._request("PUT", f"/ISAPI/DisplayDev/Audio/outputs/channels/{channel_id}", xml)
 
-    async def create_window(self, x: int, y: int, width: int, height: int, streaming_channel_id: int, window_mode: int = 1) -> str:
+    async def get_video_outputs(self) -> list[dict[str, Any]]:
         cfg = self._get_cfg()
         wall_id = cfg.get("wall_id", 1)
+        outputs: list[dict[str, Any]] = []
+        mapped: dict[str, dict[str, Any]] = {}
+        try:
+            wall_xml = await self._request("GET", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/outputs")
+            wroot = ET.fromstring(wall_xml)
+            for wo in wroot:
+                if _local_tag(wo.tag) != "WallOutput":
+                    continue
+                oid = ""
+                wid = 1
+                rect = {"x": 0, "y": 0, "width": 1920, "height": 1920}
+                for child in wo:
+                    t = _local_tag(child.tag)
+                    if t == "id":
+                        wid = int(child.text or 1)
+                    elif t == "outputID":
+                        oid = child.text or ""
+                    elif t == "Rect":
+                        for rc in child:
+                            rt = _local_tag(rc.tag)
+                            if rt == "Coordinate":
+                                for c in rc:
+                                    rect[_local_tag(c.tag)] = int(c.text or 0)
+                            elif rt in ("width", "height"):
+                                rect[rt] = int(rc.text or 0)
+                if oid:
+                    mapped[oid] = {"wall_output_id": wid, **rect}
+        except Exception:
+            pass
+
+        try:
+            xml_text = await self._request("GET", "/ISAPI/DisplayDev/Video/outputs/channels")
+            root = ET.fromstring(xml_text)
+            for ch in root:
+                if _local_tag(ch.tag) != "VideoOutputChannel":
+                    continue
+                oid = ""
+                ptype = ""
+                port_id = 1
+                res = ""
+                for child in ch:
+                    t = _local_tag(child.tag)
+                    if t == "id":
+                        oid = child.text or ""
+                    elif t == "portType":
+                        ptype = child.text or ""
+                    elif t == "PortInBoard":
+                        for p in child:
+                            if _local_tag(p.tag) == "portID":
+                                port_id = int(p.text or 1)
+                    elif t == "OutputResolution":
+                        for r in child:
+                            if _local_tag(r.tag) == "resolution":
+                                res = r.text or ""
+                m = mapped.get(oid)
+                outputs.append({
+                    "id": oid,
+                    "name": f"{ptype} {port_id}",
+                    "portType": ptype,
+                    "portID": port_id,
+                    "resolution": res,
+                    "mapped": m is not None,
+                    "x": m["x"] if m else 0,
+                    "y": m["y"] if m else 0,
+                    "width": m["width"] if m else 1920,
+                    "height": m["height"] if m else 1920,
+                })
+        except Exception:
+            pass
+        return outputs
+
+    async def set_wall_outputs(self, outputs: list[dict[str, Any]]) -> str:
+        cfg = self._get_cfg()
+        wall_id = cfg.get("wall_id", 1)
+        items = []
+        idx = 1
+        for o in outputs:
+            if not o.get("mapped"):
+                continue
+            items.append(
+                f'<WallOutput version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+                f'<id>{idx}</id><outputID>{o["id"]}</outputID>'
+                f'<Rect><Coordinate><x>{int(o.get("x", 0))}</x><y>{int(o.get("y", 0))}</y></Coordinate>'
+                f'<width>{int(o.get("width", 1920))}</width><height>{int(o.get("height", 1920))}</height></Rect>'
+                f'</WallOutput>'
+            )
+            idx += 1
+        xml = f'<WallOutputList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">{"".join(items)}</WallOutputList>'
+        return await self._request("PUT", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/outputs", xml)
+
+    async def create_window(
+        self,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        streaming_channel_id: int = 0,
+        window_mode: int = 1,
+        signal_mode: str = "stream id",
+        video_input_channel_id: int = 0,
+    ) -> str:
+        cfg = self._get_cfg()
+        wall_id = cfg.get("wall_id", 1)
+        if signal_mode == "video input" and video_input_channel_id:
+            param = f'<signalMode>video input</signalMode><videoInputChannelID>{video_input_channel_id}</videoInputChannelID>'
+        else:
+            param = f'<signalMode>stream id</signalMode><streamingChannelID>{streaming_channel_id}</streamingChannelID>'
         xml = (
             f'<WallWindow version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
             f'<wndOperateMode>uniformCoordinate</wndOperateMode>'
             f'<Rect><Coordinate><x>{x}</x><y>{y}</y></Coordinate><width>{width}</width><height>{height}</height></Rect>'
             f'<windowMode>{window_mode}</windowMode>'
             f'<wndShowMode>subWndMode</wndShowMode>'
-            f'<SubWindowList><SubWindow><id>1</id><SubWindowParam>'
-            f'<signalMode>stream id</signalMode><streamingChannelID>{streaming_channel_id}</streamingChannelID>'
-            f'</SubWindowParam></SubWindow></SubWindowList></WallWindow>'
+            f'<SubWindowList><SubWindow><id>1</id><SubWindowParam>{param}</SubWindowParam></SubWindow></SubWindowList></WallWindow>'
         )
         resp = await self._request("POST", f"/ISAPI/DisplayDev/VideoWall/{wall_id}/windows", xml)
         m = re.search(r"<ID>(\d+)</ID>", resp)

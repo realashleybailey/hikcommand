@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Grid, GripVertical, Layers, Plus, RefreshCw, Save, Trash2, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
 
-const state = ref<any>({ online: false, windows: [], statuses: {}, audio_outputs: [], sources: [], scenes: [] })
+const state = ref<any>({ online: false, windows: [], statuses: {}, audio_outputs: [], sources: [], scenes: [], video_outputs: [] })
 const selectedWinId = ref<string | null>(null)
 const selectedSubId = ref<number>(1)
 const selectedScene = ref<number>(1)
@@ -14,6 +14,18 @@ const canvasRef = ref<HTMLElement | null>(null)
 const dragOverTarget = ref<string | null>(null)
 const editForm = ref<any>(null)
 const newForm = ref({ x: 0, y: 0, width: 1920, height: 1920, streaming_channel_id: 1, window_mode: 1 })
+
+const wallWidth = computed(() => {
+  const outs = (state.value.video_outputs || []).filter((o: any) => o.mapped)
+  const maxRight = outs.reduce((acc: number, o: any) => Math.max(acc, (o.x || 0) + (o.width || 1920)), 3840)
+  return Math.max(3840, maxRight)
+})
+
+const wallHeight = computed(() => {
+  const outs = (state.value.video_outputs || []).filter((o: any) => o.mapped)
+  const maxBottom = outs.reduce((acc: number, o: any) => Math.max(acc, (o.y || 0) + (o.height || 1920)), 1920)
+  return Math.max(1920, maxBottom)
+})
 
 // Pointer move / resize state
 const interaction = ref<{
@@ -203,24 +215,37 @@ async function onDropOnCanvas(e: DragEvent) {
   const rawSrc = e.dataTransfer?.getData('application/hik-source')
   if (!rawSrc || !canvasRef.value) return
   const src = JSON.parse(rawSrc)
-  if (src.signalMode !== 'stream id') {
-    errMsg.value = 'Local physical inputs must be assigned to an existing window cell.'
-    return
-  }
   const rect = canvasRef.value.getBoundingClientRect()
   const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
   const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
-  const snapX = Math.round((relX * 3840) / 20) * 20
-  const snapY = Math.round((relY * 1920) / 20) * 20
-  const x = Math.min(3840 - 960, Math.max(0, snapX))
-  const y = Math.min(1920 - 960, Math.max(0, snapY))
+  const snapX = Math.round((relX * wallWidth.value) / 20) * 20
+  const snapY = Math.round((relY * wallHeight.value) / 20) * 20
+  const x = Math.min(wallWidth.value - 960, Math.max(0, snapX))
+  const y = Math.min(wallHeight.value - 960, Math.max(0, snapY))
 
   try {
     const res = await api<{ id: string }>('/api/decoder/windows', {
       method: 'POST',
-      body: JSON.stringify({ x, y, width: 960, height: 960, streaming_channel_id: Number(src.id), window_mode: 1 }),
+      body: JSON.stringify({
+        x, y, width: 960, height: 960,
+        signal_mode: src.signalMode,
+        streaming_channel_id: src.signalMode === 'stream id' ? Number(src.id) : 0,
+        video_input_channel_id: src.signalMode === 'video input' ? Number(src.id) : 0,
+        window_mode: 1,
+      }),
     })
     msg.value = `Opened ${src.name} in new window ${res.id}`
+    await load()
+  } catch (err: any) {
+    errMsg.value = err.message
+  }
+}
+
+async function saveOutputsMapping() {
+  errMsg.value = ''
+  try {
+    await api('/api/decoder/outputs', { method: 'PUT', body: JSON.stringify(state.value.video_outputs) })
+    msg.value = 'Saved physical output mapping to VideoWall1'
     await load()
   } catch (err: any) {
     errMsg.value = err.message
@@ -261,16 +286,16 @@ function startResize(e: MouseEvent, w: any) {
 function onPointerMove(e: MouseEvent) {
   if (!interaction.value || !canvasRef.value) return
   const rect = canvasRef.value.getBoundingClientRect()
-  const dx = ((e.clientX - interaction.value.startX) / rect.width) * 3840
-  const dy = ((e.clientY - interaction.value.startY) / rect.height) * 1920
+  const dx = ((e.clientX - interaction.value.startX) / rect.width) * wallWidth.value
+  const dy = ((e.clientY - interaction.value.startY) / rect.height) * wallHeight.value
   const w = interaction.value.win
 
   if (interaction.value.mode === 'move') {
-    w.x = Math.max(0, Math.min(3840 - w.width, Math.round((interaction.value.origX + dx) / 20) * 20))
-    w.y = Math.max(0, Math.min(1920 - w.height, Math.round((interaction.value.origY + dy) / 20) * 20))
+    w.x = Math.max(0, Math.min(wallWidth.value - w.width, Math.round((interaction.value.origX + dx) / 20) * 20))
+    w.y = Math.max(0, Math.min(wallHeight.value - w.height, Math.round((interaction.value.origY + dy) / 20) * 20))
   } else {
-    w.width = Math.max(288, Math.min(3840 - w.x, Math.round((interaction.value.origW + dx) / 20) * 20))
-    w.height = Math.max(288, Math.min(1920 - w.y, Math.round((interaction.value.origH + dy) / 20) * 20))
+    w.width = Math.max(288, Math.min(wallWidth.value - w.x, Math.round((interaction.value.origW + dx) / 20) * 20))
+    w.height = Math.max(288, Math.min(wallHeight.value - w.y, Math.round((interaction.value.origH + dy) / 20) * 20))
   }
   if (editForm.value && editForm.value.id === w.id) {
     editForm.value.x = w.x
@@ -400,19 +425,33 @@ onUnmounted(() => {
         ref="canvasRef"
         @dragover.prevent
         @drop="onDropOnCanvas"
-        class="relative w-full aspect-[2/1] bg-slate-950 border border-slate-800 rounded-lg overflow-hidden select-none"
+        class="relative w-full bg-slate-950 border border-slate-800 rounded-lg overflow-hidden select-none"
+        :style="{ aspectRatio: `${wallWidth} / ${wallHeight}` }"
       >
-        <div class="absolute inset-y-0 left-1/2 w-px bg-slate-700/70 z-0" />
+        <!-- Mapped Physical Output Outlines -->
+        <div
+          v-for="out in (state.video_outputs || []).filter((o: any) => o.mapped)"
+          :key="`out-${out.id}`"
+          class="absolute border border-dashed border-slate-700/80 pointer-events-none flex items-end justify-end p-1.5"
+          :style="{
+            left: `${(out.x / wallWidth) * 100}%`,
+            top: `${(out.y / wallHeight) * 100}%`,
+            width: `${(out.width / wallWidth) * 100}%`,
+            height: `${(out.height / wallHeight) * 100}%`,
+          }"
+        >
+          <span class="text-[10px] font-mono text-slate-600">{{ out.name }}</span>
+        </div>
         <div
           v-for="w in state.windows"
           :key="w.id"
           class="absolute rounded overflow-hidden border transition-colors"
           :class="selectedWinId === w.id ? 'border-indigo-400 ring-1 ring-indigo-400/50' : 'border-slate-600/80'"
           :style="{
-            left: `${(w.x / 3840) * 100}%`,
-            top: `${(w.y / 1920) * 100}%`,
-            width: `${(w.width / 3840) * 100}%`,
-            height: `${(w.height / 1920) * 100}%`,
+            left: `${(w.x / wallWidth) * 100}%`,
+            top: `${(w.y / wallHeight) * 100}%`,
+            width: `${(w.width / wallWidth) * 100}%`,
+            height: `${(w.height / wallHeight) * 100}%`,
             zIndex: (w.layer_idx || 1) % 100,
           }"
         >
@@ -500,6 +539,10 @@ onUnmounted(() => {
           <div v-if="src.signalMode === 'stream id'" class="flex items-center gap-1 shrink-0">
             <button @click="quickOpenSource(src, 0)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 1</button>
             <button @click="quickOpenSource(src, 1920)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 3</button>
+          </div>
+          <div v-else class="flex items-center gap-1 shrink-0">
+            <button @click="newForm = { x: 0, y: 0, width: 1920, height: 1920, streaming_channel_id: 0, window_mode: 1 }; api('/api/decoder/windows', { method: 'POST', body: JSON.stringify({ x: 0, y: 0, width: 1920, height: 1920, signal_mode: 'video input', video_input_channel_id: Number(src.id) }) }).then(load)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 1</button>
+            <button @click="api('/api/decoder/windows', { method: 'POST', body: JSON.stringify({ x: 1920, y: 0, width: 1920, height: 1920, signal_mode: 'video input', video_input_channel_id: Number(src.id) }) }).then(load)" class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200">HDMI 3</button>
           </div>
         </div>
       </div>
@@ -615,6 +658,39 @@ onUnmounted(() => {
             <Plus class="w-3.5 h-3.5" /> Open Window
           </button>
         </form>
+      </div>
+    </div>
+
+    <!-- Physical Video Outputs (2x BNC, 4x HDMI) -->
+    <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Physical Video Outputs (2× BNC, 4× HDMI)</h2>
+          <p class="text-xs text-slate-400">Map any of the 6 decoder outputs onto VideoWall1 coordinates</p>
+        </div>
+        <button @click="saveOutputsMapping" class="flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white">
+          <Save class="w-3.5 h-3.5" /> Save Output Mapping
+        </button>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+        <div v-for="o in state.video_outputs" :key="o.id" class="rounded-lg border p-3 space-y-2.5" :class="o.mapped ? 'border-indigo-500/40 bg-slate-950/80' : 'border-slate-800 bg-slate-950/40'">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="font-semibold text-white">{{ o.name }}</span>
+              <span class="text-[11px] text-slate-500 ml-2">{{ o.resolution || 'No Signal' }}</span>
+            </div>
+            <label class="flex items-center gap-1.5 text-slate-300">
+              <input v-model="o.mapped" type="checkbox" class="rounded border-slate-700 bg-slate-950" />
+              On Wall
+            </label>
+          </div>
+          <div v-if="o.mapped" class="grid grid-cols-4 gap-1.5">
+            <div><span class="text-[10px] text-slate-500">X</span><input v-model.number="o.x" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
+            <div><span class="text-[10px] text-slate-500">Y</span><input v-model.number="o.y" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
+            <div><span class="text-[10px] text-slate-500">W</span><input v-model.number="o.width" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
+            <div><span class="text-[10px] text-slate-500">H</span><input v-model.number="o.height" type="number" class="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" /></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

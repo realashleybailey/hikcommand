@@ -128,8 +128,10 @@ class WindowCreateBody(BaseModel):
     y: int = 0
     width: int = 1920
     height: int = 1920
-    streaming_channel_id: int
+    streaming_channel_id: int = 0
     window_mode: int = 1
+    signal_mode: str = "stream id"
+    video_input_channel_id: int = 0
 
 
 class SubWindowBody(BaseModel):
@@ -158,12 +160,13 @@ class AudioSetBody(BaseModel):
 @router.get("/decoder/state")
 async def get_decoder_state(user: User = Depends(get_current_user)):
     try:
-        windows, statuses, audio, sources, scenes = await asyncio.gather(
+        windows, statuses, audio, sources, scenes, video_outputs = await asyncio.gather(
             decoder_client.get_windows(),
             decoder_client.get_window_statuses(),
             decoder_client.get_audio_outputs(),
             decoder_client.get_signal_sources(),
             decoder_client.get_scenes(),
+            decoder_client.get_video_outputs(),
         )
         return {
             "online": True,
@@ -172,15 +175,24 @@ async def get_decoder_state(user: User = Depends(get_current_user)):
             "audio_outputs": audio,
             "sources": sources,
             "scenes": scenes,
+            "video_outputs": video_outputs,
         }
     except Exception as exc:
-        return {"online": False, "error": str(exc), "windows": [], "statuses": {}, "audio_outputs": [], "sources": [], "scenes": []}
+        return {"online": False, "error": str(exc), "windows": [], "statuses": {}, "audio_outputs": [], "sources": [], "scenes": [], "video_outputs": []}
+
+
+@router.put("/decoder/outputs")
+async def update_decoder_outputs(outputs: list[dict[str, Any]], user: User = Depends(get_current_user)):
+    await decoder_client.set_wall_outputs(outputs)
+    return {"ok": True}
 
 
 @router.post("/decoder/windows")
 async def create_decoder_window(body: WindowCreateBody, user: User = Depends(get_current_user)):
     win_id = await decoder_client.create_window(
-        body.x, body.y, body.width, body.height, body.streaming_channel_id, body.window_mode
+        body.x, body.y, body.width, body.height,
+        body.streaming_channel_id, body.window_mode,
+        body.signal_mode, body.video_input_channel_id,
     )
     return {"id": win_id}
 
