@@ -206,14 +206,16 @@ class ProxmoxPoller:
 
     async def _loop(self) -> None:
         while self._running:
+            t0 = asyncio.get_running_loop().time()
             try:
                 await self.poll_once()
             except Exception as exc:
                 self.latest = {"state": "WARN", "reasons": [str(exc)]}
             with Session(engine) as session:
                 row = session.get(IntegrationSetting, "proxmox")
-                interval = json.loads(row.value_json).get("poll_interval_sec", 15) if row else 15
-            await asyncio.sleep(max(5, int(interval)))
+                interval = json.loads(row.value_json).get("poll_interval_sec", 8) if row else 8
+            elapsed = asyncio.get_running_loop().time() - t0
+            await asyncio.sleep(max(3.0, float(interval) - elapsed))
 
 
 proxmox_poller = ProxmoxPoller()

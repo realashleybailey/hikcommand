@@ -138,7 +138,7 @@ def seed_defaults() -> None:
                 "host": "192.168.0.3",
                 "ssh_user": "root",
                 "ssh_port": 22,
-                "poll_interval_sec": 15,
+                "poll_interval_sec": 8,
                 "warn_space_pct": 85,
                 "crit_space_pct": 95,
                 "warn_ram_pct": 85,
