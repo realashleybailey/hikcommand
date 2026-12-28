@@ -16,6 +16,7 @@ import {
   Workflow,
   X,
 } from 'lucide-vue-next'
+import TowerLightGraphic from './components/TowerLightGraphic.vue'
 import TowerLightModal from './components/TowerLightModal.vue'
 import { api } from './lib/api'
 import { useAuthStore } from './stores/auth'
@@ -172,16 +173,21 @@ async function handleLogout() {
       <button
         v-if="towerState.enabled"
         @click="showTowerModal = true"
-        class="fixed bottom-5 right-5 z-40 group flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/85 hover:bg-slate-900 hover:border-white/25 backdrop-blur-xl p-2.5 shadow-2xl shadow-black/60 transition-all hover:scale-105 active:scale-95"
+        class="fixed bottom-5 right-5 z-40 group flex flex-col items-center gap-1.5 rounded-2xl border border-white/10 bg-slate-900/85 hover:bg-slate-900 hover:border-white/25 backdrop-blur-xl px-3.5 py-3 shadow-2xl shadow-black/60 transition-all hover:scale-105 active:scale-95"
         title="Rack Tower Light — click to test or control"
       >
-        <div class="w-7 h-1.5 rounded-t-md bg-slate-600 border border-white/15" />
-        <div class="w-7 h-4 border-x border-b border-white/15 transition-all" :class="towerState.red ? 'bg-rose-500 shadow-[0_0_14px_rgba(244,63,94,0.85)]' : 'bg-rose-950/80'" />
-        <div class="w-7 h-4 border-x border-b border-white/15 transition-all" :class="towerState.amber ? 'bg-amber-400 shadow-[0_0_14px_rgba(251,191,36,0.85)]' : 'bg-amber-950/80'" />
-        <div class="w-7 h-4 border-x border-b border-white/15 transition-all" :class="towerState.green ? 'bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.85)]' : 'bg-emerald-950/80'" />
-        <div class="w-8 h-2.5 rounded-b-md border border-white/15 flex items-center justify-center transition-all" :class="towerState.buzzer ? 'bg-sky-500 shadow-[0_0_12px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-slate-800'">
-          <span class="h-1 w-1 rounded-full" :class="towerState.online ? 'bg-emerald-400' : 'bg-rose-500'" />
-        </div>
+        <TowerLightGraphic
+          mini
+          :interactive="false"
+          :red="towerState.red"
+          :amber="towerState.amber"
+          :green="towerState.green"
+          :buzzer="towerState.buzzer"
+        />
+        <span class="flex items-center gap-1 text-[10px] font-medium text-slate-400">
+          <span class="h-1.5 w-1.5 rounded-full" :class="towerState.online ? 'bg-emerald-400' : 'bg-rose-500'" />
+          Tower
+        </span>
       </button>
     </Transition>
 

@@ -12,6 +12,7 @@ const props = withDefaults(
     selected?: TowerSegment | ''
     interactive?: boolean
     compact?: boolean
+    mini?: boolean
   }>(),
   {
     red: false,
@@ -21,6 +22,7 @@ const props = withDefaults(
     selected: '',
     interactive: true,
     compact: false,
+    mini: false,
   },
 )
 
@@ -34,7 +36,40 @@ function onClick(seg: TowerSegment) {
 </script>
 
 <template>
-  <div class="inline-flex flex-col items-center select-none" :class="compact ? 'scale-90' : ''">
+  <div v-if="mini" class="inline-flex flex-col items-center select-none">
+    <!-- Domed Top Cap -->
+    <div class="w-8 h-2 rounded-t-full bg-gradient-to-b from-slate-500 to-slate-700 border border-white/20 shadow-sm" />
+    <!-- Red Lens -->
+    <div
+      class="relative w-8 h-4 border-x border-b border-white/20 transition-all duration-200 overflow-hidden"
+      :class="red ? 'bg-gradient-to-r from-rose-700 via-rose-400 to-rose-700 shadow-[0_0_16px_rgba(244,63,94,0.9)]' : 'bg-gradient-to-r from-rose-950 via-rose-900/60 to-rose-950'"
+    >
+      <div class="absolute inset-y-0 left-1 w-1 bg-white/25 blur-[1px]" />
+    </div>
+    <!-- Amber Lens -->
+    <div
+      class="relative w-8 h-4 border-x border-b border-white/20 transition-all duration-200 overflow-hidden"
+      :class="amber ? 'bg-gradient-to-r from-amber-600 via-amber-300 to-amber-600 shadow-[0_0_16px_rgba(251,191,36,0.9)]' : 'bg-gradient-to-r from-amber-950 via-amber-900/60 to-amber-950'"
+    >
+      <div class="absolute inset-y-0 left-1 w-1 bg-white/25 blur-[1px]" />
+    </div>
+    <!-- Green Lens -->
+    <div
+      class="relative w-8 h-4 border-x border-b border-white/20 transition-all duration-200 overflow-hidden"
+      :class="green ? 'bg-gradient-to-r from-emerald-700 via-emerald-400 to-emerald-700 shadow-[0_0_16px_rgba(52,211,153,0.9)]' : 'bg-gradient-to-r from-emerald-950 via-emerald-900/60 to-emerald-950'"
+    >
+      <div class="absolute inset-y-0 left-1 w-1 bg-white/25 blur-[1px]" />
+    </div>
+    <!-- Buzzer Collar -->
+    <div
+      class="w-9 h-2.5 rounded-b border border-white/20 flex items-center justify-center transition-all duration-200"
+      :class="buzzer ? 'bg-gradient-to-r from-sky-600 via-sky-400 to-sky-600 shadow-[0_0_14px_rgba(56,189,248,0.9)] animate-pulse' : 'bg-gradient-to-b from-slate-700 to-slate-900'"
+    />
+    <!-- Chrome Pole & Mounting Base -->
+    <div class="w-1.5 h-4 bg-gradient-to-r from-slate-500 via-slate-300 to-slate-600 border-x border-white/10" />
+    <div class="w-7 h-1.5 rounded-full bg-gradient-to-b from-slate-500 to-slate-800 border border-white/20 shadow" />
+  </div>
+  <div v-else class="inline-flex flex-col items-center select-none" :class="compact ? 'scale-90' : ''">
     <!-- Top Cap -->
     <div class="w-20 h-3.5 rounded-t-2xl bg-gradient-to-b from-slate-600 to-slate-800 border border-white/15 shadow-md" />
 
