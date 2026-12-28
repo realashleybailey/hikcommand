@@ -207,7 +207,18 @@ async def update_decoder_window(window_id: str, body: WindowUpdateBody, user: Us
 
 
 @router.delete("/decoder/windows/{window_id}")
-async def delete_decoder_window(window_id: str, user: User = Depends(get_current_user)):
+async def delete_decoder_window(window_id: str, force: bool = False, user: User = Depends(get_current_user)):
+    if not force:
+        windows, audio = await asyncio.gather(decoder_client.get_windows(), decoder_client.get_audio_outputs())
+        win = next((w for w in windows if w.get("id") == window_id), None)
+        if win:
+            has_announce = any(str(sw.get("streamingChannelID")) == "39" for sw in win.get("sub_windows", []))
+            has_audio = any(a.get("enabled") and str(a.get("windowID")) == window_id for a in audio)
+            if has_announce or has_audio:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Protected window (holds Announce or active HDMI audio). Mute/unbind audio first to remove.",
+                )
     await decoder_client.delete_window(window_id)
     return {"ok": True}
 

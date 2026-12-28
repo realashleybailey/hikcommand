@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Grid, GripVertical, Layers, Plus, RefreshCw, Save, Trash2, Volume2, VolumeX } from 'lucide-vue-next'
+import { Grid, GripVertical, Layers, Lock, Plus, RefreshCw, Save, Trash2, Volume2, VolumeX } from 'lucide-vue-next'
 import { api } from '../lib/api'
 
 const state = ref<any>({ online: false, windows: [], statuses: {}, audio_outputs: [], sources: [], scenes: [], video_outputs: [] })
@@ -92,6 +92,12 @@ function boundAudioForSub(winId: string, subId: number) {
   return (state.value.audio_outputs || []).filter(
     (a: any) => a.enabled && String(a.windowID) === String(winId) && Number(a.subWinID) === Number(subId),
   )
+}
+
+function isProtectedWindow(w: any): boolean {
+  const hasAnnounce = (w.sub_windows || []).some((s: any) => String(s.streamingChannelID) === '39')
+  const hasAudio = (state.value.audio_outputs || []).some((a: any) => a.enabled && String(a.windowID) === String(w.id))
+  return hasAnnounce || hasAudio
 }
 
 async function load() {
@@ -511,7 +517,8 @@ onUnmounted(() => {
             class="h-6 bg-slate-900/95 border-b border-slate-700/80 px-2 flex items-center justify-between text-[11px] cursor-grab active:cursor-grabbing"
           >
             <span class="font-medium text-indigo-200 truncate">Win {{ w.id }} ({{ gridCols(w.window_mode) }}×{{ gridCols(w.window_mode) }})</span>
-            <button @click.stop="removeWindow(w.id)" class="text-rose-400 hover:text-rose-300" title="Close window">
+            <Lock v-if="isProtectedWindow(w)" class="w-3 h-3 text-emerald-400 shrink-0" title="Protected (Announce / Audio)" />
+            <button v-else @click.stop="removeWindow(w.id)" class="text-rose-400 hover:text-rose-300" title="Close window">
               <Trash2 class="w-3 h-3" />
             </button>
           </div>
